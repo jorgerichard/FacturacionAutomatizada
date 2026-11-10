@@ -4,9 +4,9 @@ services:
     container_name: businessflow-mysql
     environment:
       MYSQL_DATABASE: businessflow
-      MYSQL_USER: businessflow
-      MYSQL_PASSWORD: businessflow
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_USER: ${DB_USERNAME:-businessflow}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
     ports:
       - "3311:3306"
     volumes:
@@ -23,11 +23,13 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
     entrypoint:
       - /bin/sh
       - -c
       - |
-        mysql -h mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS customer_db; CREATE DATABASE IF NOT EXISTS billing_db; GRANT ALL PRIVILEGES ON customer_db.* TO 'businessflow'@'%'; GRANT ALL PRIVILEGES ON billing_db.* TO 'businessflow'@'%'; FLUSH PRIVILEGES;"
+        mysql -h mysql -uroot -e "CREATE DATABASE IF NOT EXISTS customer_db; CREATE DATABASE IF NOT EXISTS billing_db; GRANT ALL PRIVILEGES ON customer_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON billing_db.* TO '${DB_USERNAME:-businessflow}'@'%'; FLUSH PRIVILEGES;"
     restart: "no"
 
   redis:
@@ -44,6 +46,9 @@ services:
   rabbitmq:
     image: rabbitmq:3-management
     container_name: businessflow-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-businessflow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -73,8 +78,8 @@ services:
     ports:
       - "3001:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
@@ -115,8 +120,8 @@ services:
     container_name: businessflow-rabbitmq-exporter
     environment:
       RABBIT_URL: http://rabbitmq:15672
-      RABBIT_USER: guest
-      RABBIT_PASSWORD: guest
+      RABBIT_USER: ${RABBITMQ_USERNAME:-businessflow}
+      RABBIT_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
       - "9419:9419"
     depends_on:
@@ -126,6 +131,8 @@ services:
     build:
       context: ./services/eureka-server
     container_name: businessflow-eureka
+    environment:
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
     ports:
       - "8761:8761"
     healthcheck:
@@ -138,6 +145,8 @@ services:
     build:
       context: ./services/admin-server
     container_name: businessflow-admin
+    environment:
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
     ports:
       - "9090:9090"
     depends_on:
@@ -154,7 +163,8 @@ services:
       context: ./services/gateway-service
     container_name: businessflow-gateway
     environment:
-      JWT_SECRET: ${JWT_SECRET:-businessflow-local-development-jwt-secret-change-me-2026}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
     ports:
       - "8080:8080"
     depends_on:
@@ -191,6 +201,8 @@ services:
         condition: service_started
       backend:
         condition: service_started
+      gateway-service:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8090/api/health || exit 1"]
       interval: 15s
@@ -202,7 +214,14 @@ services:
       context: ./services/auth-service
     container_name: businessflow-auth
     environment:
-      JWT_SECRET: ${JWT_SECRET:-businessflow-local-development-jwt-secret-change-me-2026}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ${BUSINESSFLOW_SEED_ADMIN_USERNAME:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: ${BUSINESSFLOW_SEED_ADMIN_PASSWORD:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_USER_USERNAME: ${BUSINESSFLOW_SEED_USER_USERNAME:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_USER_PASSWORD: ${BUSINESSFLOW_SEED_USER_PASSWORD:?Set development user configuration in .env}
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
       - "8081:8081"
     depends_on:
@@ -224,8 +243,12 @@ services:
     container_name: businessflow-customer
     environment:
       DB_URL: jdbc:mysql://mysql:3306/customer_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      DB_USERNAME: businessflow
-      DB_PASSWORD: businessflow
+      DB_USERNAME: ${DB_USERNAME:-businessflow}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
       - "8082:8082"
     depends_on:
@@ -247,6 +270,10 @@ services:
     build:
       context: ./services/catalog-service
     container_name: businessflow-catalog
+    environment:
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
       - "8083:8083"
     depends_on:
@@ -268,9 +295,13 @@ services:
     container_name: businessflow-billing
     environment:
       DB_URL: jdbc:mysql://mysql:3306/billing_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      DB_USERNAME: businessflow
-      DB_PASSWORD: businessflow
+      DB_USERNAME: ${DB_USERNAME:-businessflow}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
       CUSTOMER_SERVICE_URL: http://customer-service:8082
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
       - "8084:8084"
     depends_on:
@@ -290,6 +321,7 @@ services:
       timeout: 5s
       retries: 10
 
+
   receipt-service:
     build:
       context: ./services/receipt-service
@@ -305,6 +337,9 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_AUTH: ${SMTP_AUTH:-true}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     depends_on:
       eureka-server:
         condition: service_started
@@ -320,12 +355,29 @@ services:
       timeout: 5s
       retries: 10
 
+
   backend:
     build:
       context: ./backend
     container_name: businessflow-backend
+    environment:
+      SPRING_PROFILES_ACTIVE: mysql
+      DB_URL: "jdbc:mysql://mysql:3306/businessflow?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      DB_USERNAME: ${DB_USERNAME:-businessflow}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ${BUSINESSFLOW_SEED_ADMIN_USERNAME:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: ${BUSINESSFLOW_SEED_ADMIN_PASSWORD:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_USER_USERNAME: ${BUSINESSFLOW_SEED_USER_USERNAME:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_USER_PASSWORD: ${BUSINESSFLOW_SEED_USER_PASSWORD:?Set development user configuration in .env}
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: ${BUSINESSFLOW_SEED_DEMO_DATA_ENABLED:-false}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      SPRING_H2_CONSOLE_ENABLED: "false"
     ports:
       - "8085:8085"
+    depends_on:
+      mysql:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8085/api/health || exit 1"]
       interval: 15s

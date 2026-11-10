@@ -44,6 +44,8 @@ businessflow/
 3. Usa la infraestructura base como punto de partida para el desarrollo.
 4. Para arrancar la app completa en local, ejecuta cualquiera de estas opciones:
    ```powershell
+   Copy-Item .env.example .env
+   # Completa .env con credenciales locales existentes y cuentas de desarrollo autorizadas.
    npm run dev
    ```
    o bien:
@@ -51,7 +53,7 @@ businessflow/
    powershell -ExecutionPolicy Bypass -File .\start-dev.ps1
    ```
    Esto levanta:
-   - Backend en http://localhost:8080
+   - Backend en http://localhost:8080 (perfil MySQL)
    - Frontend en http://localhost:3000
    - Health check en http://localhost:8080/api/health
 
@@ -65,18 +67,19 @@ businessflow/
 
 ## Ejecutar con MySQL
 
-1. Levantar la base de datos local:
+1. Copiar `.env.example` a `.env` y sustituir los valores de ejemplo por las credenciales existentes de MySQL y RabbitMQ, una clave JWT local de al menos 32 bytes, las contraseñas de Admin/Grafana y cuentas de desarrollo autorizadas. No reutilices valores de ejemplo al conectar servicios con datos existentes.
+2. Validar y levantar la infraestructura:
    ```bash
+   docker compose config --quiet
    docker compose up -d
    ```
    La base de datos MySQL estará disponible en `localhost:3311`.
-2. Ejecutar la API con el perfil MySQL:
+3. Ejecutar la API con el perfil MySQL:
    ```bash
    cd backend
    mvn spring-boot:run -Dspring-boot.run.profiles=mysql
    ```
-
-La app seguirá usando H2 por defecto si no se especifica el perfil `mysql`.
+El perfil MySQL se usa por defecto al ejecutar `npm run dev`; H2 se conserva únicamente para las pruebas del backend. Hibernate valida el esquema y no debe crear ni modificar tablas automáticamente.
 
 ## Enviar boletas por correo
 
@@ -92,3 +95,5 @@ docker compose up -d --build receipt-service
 ```
 
 `SMTP_PASSWORD` debe ser una clave de aplicación del proveedor, no la contraseña personal. Si `SMTP_HOST` queda vacío, la boleta se crea normalmente pero no se intenta enviar correo.
+
+Las boletas de este MVP son comprobantes internos de BusinessFlow. No son documentos tributarios electrónicos y el repositorio no acredita una integración con el SII.

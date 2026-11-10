@@ -12,10 +12,14 @@ import com.businessflow.repository.InvoiceRepository;
 import com.businessflow.repository.ProductRepository;
 import com.businessflow.repository.QuotationRepository;
 import com.businessflow.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -23,7 +27,10 @@ import java.time.format.DateTimeFormatter;
 @Configuration
 public class DataSeeder {
 
+    private static final Logger logger = LoggerFactory.getLogger(DataSeeder.class);
+
     @Bean
+    @ConditionalOnProperty(name = "businessflow.seed.demo-data-enabled", havingValue = "true")
     CommandLineRunner seedData(CustomerRepository customerRepository,
                                ProductRepository productRepository,
                                QuotationRepository quotationRepository,
@@ -31,7 +38,11 @@ public class DataSeeder {
                                InventoryRepository inventoryRepository,
                                CompanyRepository companyRepository,
                                UserRepository userRepository,
-                               PasswordEncoder passwordEncoder) {
+                               PasswordEncoder passwordEncoder,
+                               @Value("${businessflow.seed.admin.username:}") String adminUsername,
+                               @Value("${businessflow.seed.admin.password:}") String adminPassword,
+                               @Value("${businessflow.seed.user.username:}") String userUsername,
+                               @Value("${businessflow.seed.user.password:}") String userPassword) {
         return args -> {
             if (customerRepository.count() == 0) {
                 customerRepository.save(new CustomerEntity("Acme SpA", "76.123.456-7", "contacto@acme.cl"));
@@ -60,16 +71,15 @@ public class DataSeeder {
             }
 
             if (userRepository.count() == 0) {
-                userRepository.save(new com.businessflow.entity.UserEntity(
-                        "admin@businessflow.cl",
-                        passwordEncoder.encode("demo123"),
-                        "ADMIN"
-                ));
-                userRepository.save(new com.businessflow.entity.UserEntity(
-                        "user@businessflow.cl",
-                        passwordEncoder.encode("demo123"),
-                        "USER"
-                ));
+                if (adminUsername.isBlank() || adminPassword.isBlank()
+                        || userUsername.isBlank() || userPassword.isBlank()) {
+                    logger.warn("No development users were created; configure both user credentials locally to enable login.");
+                } else {
+                    userRepository.save(new com.businessflow.entity.UserEntity(
+                            adminUsername, passwordEncoder.encode(adminPassword), "ADMIN"));
+                    userRepository.save(new com.businessflow.entity.UserEntity(
+                            userUsername, passwordEncoder.encode(userPassword), "USER"));
+                }
             }
             if (companyRepository.count() == 0) {
                 companyRepository.save(new com.businessflow.entity.CompanyEntity("BusinessFlow Demo Ltda", "76.543.210-9", "Av. Demo 123"));
