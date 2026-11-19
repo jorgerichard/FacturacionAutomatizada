@@ -8,7 +8,7 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
     ports:
-      - "3311:3306"
+      - "127.0.0.1:3311:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -29,14 +29,14 @@ services:
       - /bin/sh
       - -c
       - |
-        mysql -h mysql -uroot -e "CREATE DATABASE IF NOT EXISTS customer_db; CREATE DATABASE IF NOT EXISTS billing_db; GRANT ALL PRIVILEGES ON customer_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON billing_db.* TO '${DB_USERNAME:-businessflow}'@'%'; FLUSH PRIVILEGES;"
+        mysql -h mysql -uroot -e "CREATE DATABASE IF NOT EXISTS customer_db; CREATE DATABASE IF NOT EXISTS billing_db; CREATE DATABASE IF NOT EXISTS auth_db; CREATE DATABASE IF NOT EXISTS receipt_db; GRANT ALL PRIVILEGES ON customer_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON billing_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON auth_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON receipt_db.* TO '${DB_USERNAME:-businessflow}'@'%'; FLUSH PRIVILEGES;"
     restart: "no"
 
   redis:
     image: redis:7
     container_name: businessflow-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -45,13 +45,16 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management
-    container_name: businessflow-rabbitmq
+    container_name: businessflow-rabbitmq-compose
+    hostname: d0b03a858061
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -62,21 +65,20 @@ services:
     image: prom/prometheus:latest
     container_name: businessflow-prometheus
     ports:
-      - "9091:9090"
+      - "127.0.0.1:9091:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     depends_on:
       - eureka-server
       - node-exporter
       - redis-exporter
-      - rabbitmq-exporter
       - cadvisor
 
   grafana:
     image: grafana/grafana:latest
     container_name: businessflow-grafana
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
@@ -91,14 +93,10 @@ services:
   node-exporter:
     image: prom/node-exporter:latest
     container_name: businessflow-node-exporter
-    ports:
-      - "9100:9100"
 
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:latest
     container_name: businessflow-cadvisor
-    ports:
-      - "8086:8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:rw
@@ -110,8 +108,6 @@ services:
     container_name: businessflow-redis-exporter
     environment:
       REDIS_ADDR: redis://redis:6379
-    ports:
-      - "9121:9121"
     depends_on:
       - redis
 
@@ -120,10 +116,8 @@ services:
     container_name: businessflow-rabbitmq-exporter
     environment:
       RABBIT_URL: http://rabbitmq:15672
-      RABBIT_USER: ${RABBITMQ_USERNAME:-businessflow}
-      RABBIT_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-    ports:
-      - "9419:9419"
+      RABBIT_USER: ${RABBITMQ_MONITOR_USERNAME:-businessflow-monitor}
+      RABBIT_PASSWORD: ${RABBITMQ_MONITOR_PASSWORD:?Set RABBITMQ_MONITOR_PASSWORD in .env}
     depends_on:
       - rabbitmq
 
@@ -134,7 +128,7 @@ services:
     environment:
       ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
     ports:
-      - "8761:8761"
+      - "127.0.0.1:8761:8761"
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8761/ || exit 1"]
       interval: 15s
@@ -148,12 +142,12 @@ services:
     environment:
       ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     depends_on:
       eureka-server:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9090/ || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:9090/actuator/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -191,7 +185,7 @@ services:
       context: ./services/bff-service
     container_name: businessflow-bff
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090"
     depends_on:
       auth-service:
         condition: service_started
@@ -222,8 +216,10 @@ services:
       BUSINESSFLOW_SEED_USER_PASSWORD: ${BUSINESSFLOW_SEED_USER_PASSWORD:?Set development user configuration in .env}
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-    ports:
-      - "8081:8081"
+      DB_URL: jdbc:mysql://mysql:3306/auth_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: ${DB_USERNAME:-businessflow}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
     depends_on:
       eureka-server:
         condition: service_started
@@ -249,11 +245,11 @@ services:
       ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-    ports:
-      - "8082:8082"
     depends_on:
       mysql-init:
         condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
       eureka-server:
         condition: service_started
       redis:
@@ -274,9 +270,11 @@ services:
       ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-    ports:
-      - "8083:8083"
     depends_on:
+      mysql-init:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
       eureka-server:
         condition: service_started
       redis:
@@ -302,8 +300,6 @@ services:
       ADMIN_SERVER_PASSWORD: ${ADMIN_SERVER_PASSWORD:?Set ADMIN_SERVER_PASSWORD in .env}
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-    ports:
-      - "8084:8084"
     depends_on:
       mysql-init:
         condition: service_completed_successfully
@@ -326,10 +322,13 @@ services:
     build:
       context: ./services/receipt-service
     container_name: businessflow-receipt
-    ports:
-      - "8087:8087"
     environment:
+      DB_URL: jdbc:mysql://mysql:3306/receipt_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: ${DB_USERNAME:-businessflow}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
       CUSTOMER_SERVICE_URL: ${CUSTOMER_SERVICE_URL:-http://customer-service:8082}
+      BILLING_SERVICE_URL: ${BILLING_SERVICE_URL:-http://billing-service:8084}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
@@ -341,6 +340,10 @@ services:
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
     depends_on:
+      mysql-init:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
       eureka-server:
         condition: service_started
       customer-service:
@@ -373,8 +376,6 @@ services:
       BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: ${BUSINESSFLOW_SEED_DEMO_DATA_ENABLED:-false}
       SPRING_JPA_HIBERNATE_DDL_AUTO: validate
       SPRING_H2_CONSOLE_ENABLED: "false"
-    ports:
-      - "8085:8085"
     depends_on:
       mysql:
         condition: service_healthy
@@ -386,3 +387,6 @@ services:
 
 volumes:
   mysql_data:
+  rabbitmq_data:
+    external: true
+    name: aaea494b721dfcd8d0848bb2136b6069f35540e7c794817bc3d1f0a33f4cc263
