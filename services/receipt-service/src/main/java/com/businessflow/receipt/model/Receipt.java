@@ -1,18 +1,33 @@
 package com.businessflow.receipt.model;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
 import java.time.Instant;
 import java.util.UUID;
 
+@Entity
+@Table(name = "receipt_entity")
 public class Receipt {
+    @Id
+    @Column(length = 36)
     private String id;
+    @Column(name = "invoice_id")
     private String invoiceId;
+    @Column(name = "customer_id")
     private String customerId;
+    @Column(name = "customer_name")
     private String customerName;
+    @Column(nullable = false)
     private double amount;
     private String currency;
     private String status;
     private String notes;
+    @Column(name = "created_at")
     private Instant createdAt;
+    @Column(name = "updated_at")
     private Instant updatedAt;
 
     public Receipt() {
