@@ -49,7 +49,6 @@ async function startDevelopmentEnvironment() {
   }
 
   console.log('Gateway: http://localhost:8080');
-  console.log('Backend: http://localhost:8085');
   console.log('BFF: http://localhost:8090');
   console.log('Frontend: http://localhost:3000');
   startProcess('npm', ['run', 'dev', '--', '--host', '0.0.0.0'], frontendDir, 'Frontend');
