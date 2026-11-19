@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.security.Key;
 import java.util.Date;
+import java.util.List;
 
 @Service
 public class JwtService {
@@ -29,6 +30,9 @@ public class JwtService {
 
         return Jwts.builder()
                 .setSubject(authentication.getName())
+                .claim("roles", authentication.getAuthorities().stream()
+                        .map(authority -> authority.getAuthority().replaceFirst("^ROLE_", ""))
+                        .toList())
                 .setIssuedAt(now)
                 .setExpiration(expiration)
                 .signWith(signingKey, SignatureAlgorithm.HS256)
@@ -42,6 +46,15 @@ public class JwtService {
                 .parseClaimsJws(token)
                 .getBody();
         return claims.getSubject();
+    }
+
+    public List<String> getRoles(String token) {
+        Claims claims = Jwts.parserBuilder()
+                .setSigningKey(signingKey)
+                .build()
+                .parseClaimsJws(token)
+                .getBody();
+        return claims.get("roles", List.class);
     }
 
     public boolean validateToken(String token) {
