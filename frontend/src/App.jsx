@@ -32,7 +32,7 @@ function App() {
   const [customerForm, setCustomerForm] = useState({ name: '', rut: '', email: '' });
   const [quotationForm, setQuotationForm] = useState({ customerName: '', productName: '', quantity: '1' });
   const [feedback, setFeedback] = useState('');
-  const [invoiceForm, setInvoiceForm] = useState({ customerName: '', total: '0' });
+  const [invoiceForm, setInvoiceForm] = useState({ customerId: '', total: '0' });
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [orderForm, setOrderForm] = useState({ customerName: '', productName: '', quantity: '1', status: 'Borrador' });
   const [showOrderForm, setShowOrderForm] = useState(false);
@@ -382,7 +382,7 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customerName: invoiceForm.customerName,
+          customerId: Number(invoiceForm.customerId),
           total: Number(invoiceForm.total),
         }),
       });
@@ -390,7 +390,7 @@ function App() {
       if (response?.ok) {
         const created = await response.json();
         setInvoices((current) => [created, ...current]);
-        setInvoiceForm({ customerName: '', total: '0' });
+        setInvoiceForm({ customerId: '', total: '0' });
         setFeedback(`Factura emitida: ${created.number}`);
         setActiveView('invoices');
       } else if (response) {
@@ -521,12 +521,12 @@ function App() {
 
   const handleStartInvoiceEdit = (invoice) => {
     setEditingInvoiceId(invoice.id);
-    setInvoiceEditForm({ customerName: invoice.customerName, total: String(invoice.total) });
+    setInvoiceEditForm({ customerId: String(invoice.customerId ?? ''), total: String(invoice.total) });
   };
 
   const handleCancelInvoiceEdit = () => {
     setEditingInvoiceId(null);
-    setInvoiceEditForm({ customerName: '', total: '' });
+    setInvoiceEditForm({ customerId: '', total: '' });
   };
 
   const handleSaveInvoiceEdit = async (invoiceId) => {
@@ -534,14 +534,14 @@ function App() {
       const response = await fetchWithAuth(`/api/invoices/${invoiceId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerName: invoiceEditForm.customerName, total: Number(invoiceEditForm.total) }),
+        body: JSON.stringify({ customerId: Number(invoiceEditForm.customerId), total: Number(invoiceEditForm.total) }),
       });
 
       if (response?.ok) {
         const updated = await response.json();
         setInvoices((current) => current.map((invoice) => (invoice.id === updated.id ? updated : invoice)));
         setEditingInvoiceId(null);
-        setInvoiceEditForm({ customerName: '', total: '' });
+        setInvoiceEditForm({ customerId: '', total: '' });
         setFeedback(`Factura actualizada: ${updated.number}`);
       } else if (response) {
         setStatusError('No fue posible actualizar la factura.');
@@ -1079,9 +1079,12 @@ function App() {
                     <h2 style={{ margin: 0, color: '#f8fafc' }}>Emitir factura</h2>
                     {!isAdmin && <span style={{ color: '#7c3aed', fontWeight: 700 }}>Solo administradores</span>}
                   </div>
-                  <input disabled={!isAdmin} value={invoiceForm.customerName} onChange={(event) => setInvoiceForm({ ...invoiceForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} type="number" min="0" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <button disabled={!isAdmin} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin ? 'pointer' : 'not-allowed' }}>Emitir factura</button>
+                  <select disabled={!isAdmin} required value={invoiceForm.customerId} onChange={(event) => setInvoiceForm({ ...invoiceForm, customerId: event.target.value })} style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }}>
+                    <option value="">Selecciona un cliente</option>
+                    {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
+                  </select>
+                  <input disabled={!isAdmin} required type="number" min="0.01" step="0.01" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
+                  <button disabled={!isAdmin || customers.length === 0} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin && customers.length > 0 ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin && customers.length > 0 ? 'pointer' : 'not-allowed' }}>Emitir factura</button>
                 </form>
 
                 <section style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '16px', overflow: 'hidden', background: '#111827', boxShadow: '0 18px 45px rgba(15, 23, 42, 0.16)' }}>
@@ -1131,7 +1134,10 @@ function App() {
                             <tr key={invoice.id} style={{ borderTop: '1px solid rgba(148, 163, 184, 0.12)' }}>
                               <td colSpan="6" style={{ padding: '0.85rem 1rem' }}>
                                 <div style={{ display: 'grid', gap: '0.6rem', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
-                                  <input value={invoiceEditForm.customerName} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                                  <select required value={invoiceEditForm.customerId} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, customerId: event.target.value })} style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}>
+                                    <option value="">Selecciona un cliente</option>
+                                    {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+                                  </select>
                                   <input type="number" min="0" value={invoiceEditForm.total} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                                     <button onClick={() => handleSaveInvoiceEdit(invoice.id)} style={{ border: 'none', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Guardar</button>
