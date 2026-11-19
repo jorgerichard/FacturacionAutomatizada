@@ -5,9 +5,12 @@ import com.businessflow.billing.dto.InvoiceResponse;
 import com.businessflow.billing.dto.InvoiceStatusUpdateRequest;
 import com.businessflow.billing.dto.PaymentStatusUpdateRequest;
 import com.businessflow.billing.entity.InvoiceEntity;
+import com.businessflow.billing.entity.InvoiceSequenceEntity;
 import com.businessflow.billing.integration.CustomerIntegrationClient;
 import com.businessflow.billing.integration.InvoiceEventPublisher;
 import com.businessflow.billing.repository.InvoiceRepository;
+import com.businessflow.billing.repository.InvoiceSequenceRepository;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -19,13 +22,16 @@ public class InvoiceService {
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final InvoiceRepository invoiceRepository;
+    private final InvoiceSequenceRepository invoiceSequenceRepository;
     private final InvoiceEventPublisher invoiceEventPublisher;
     private final CustomerIntegrationClient customerIntegrationClient;
 
     public InvoiceService(InvoiceRepository invoiceRepository,
+                          InvoiceSequenceRepository invoiceSequenceRepository,
                           InvoiceEventPublisher invoiceEventPublisher,
                           CustomerIntegrationClient customerIntegrationClient) {
         this.invoiceRepository = invoiceRepository;
+        this.invoiceSequenceRepository = invoiceSequenceRepository;
         this.invoiceEventPublisher = invoiceEventPublisher;
         this.customerIntegrationClient = customerIntegrationClient;
     }
@@ -38,10 +44,16 @@ public class InvoiceService {
         return toResponse(findById(id));
     }
 
+    @Transactional
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
         validateInvoice(request);
         CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
-        String number = String.format("FAC-%05d", invoiceRepository.count() + 1);
+        InvoiceSequenceEntity sequence = invoiceSequenceRepository.findByNameForUpdate("invoice")
+                .orElseThrow(() -> new IllegalStateException("La secuencia de facturas no está inicializada"));
+        long nextNumber = sequence.getNextValue();
+        sequence.setNextValue(nextNumber + 1);
+        invoiceSequenceRepository.save(sequence);
+        String number = String.format("FAC-%05d", nextNumber);
         InvoiceEntity entity = new InvoiceEntity(
                 customer.id(),
                 customer.name(),

@@ -5,6 +5,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Column;
 
 @Entity
 @Table(name = "billing_invoices")
@@ -16,6 +17,8 @@ public class InvoiceEntity {
 
     private Long customerId;
     private String customerName;
+
+    @Column(unique = true)
     private String number;
     private String status;
     private Double total;
