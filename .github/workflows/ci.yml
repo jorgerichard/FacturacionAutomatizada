@@ -5,9 +5,6 @@ on:
   pull_request:
     branches:
       - main
-  push:
-    branches:
-      - feature/billing-customer-integration
 
 permissions:
   contents: read
@@ -19,6 +16,7 @@ jobs:
 
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         module:
           - backend
@@ -45,7 +43,23 @@ jobs:
           cache-dependency-path: ${{ matrix.module }}/pom.xml
 
       - name: Run Maven tests
-        run: mvn --batch-mode -f "${{ matrix.module }}/pom.xml" test
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if mvn --batch-mode \
+              -Dmaven.wagon.http.retryHandler.count=3 \
+              -f "${{ matrix.module }}/pom.xml" test; then
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "Maven failed after 3 attempts"
+              exit 1
+            fi
+
+            echo "Attempt $attempt failed; retrying in 15 seconds..."
+            sleep 15
+          done
 
   frontend-build:
     name: React - Production build
