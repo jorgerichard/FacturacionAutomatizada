@@ -43,7 +43,15 @@ function runCommand(command, args, cwd) {
 
 async function startDevelopmentEnvironment() {
   console.log('Iniciando microservicios de BusinessFlow con Docker Compose...');
-  const composeExitCode = await runCommand('docker', ['compose', 'up', '-d', '--build'], root);
+  const composeFiles = ['-f', 'docker-compose.yml'];
+  if (fs.existsSync(path.join(root, 'docker-compose.local.yml'))) {
+    composeFiles.push('-f', 'docker-compose.local.yml');
+  }
+  const composeExitCode = await runCommand(
+    'docker',
+    ['compose', ...composeFiles, 'up', '-d', '--build'],
+    root
+  );
   if (composeExitCode !== 0) {
     throw new Error(`Docker Compose finalizó con código ${composeExitCode}. Revisa .env y Docker Desktop.`);
   }

@@ -45,8 +45,6 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management
-    container_name: businessflow-rabbitmq-compose
-    hostname: d0b03a858061
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-businessflow}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
@@ -388,5 +386,3 @@ services:
 volumes:
   mysql_data:
   rabbitmq_data:
-    external: true
-    name: aaea494b721dfcd8d0848bb2136b6069f35540e7c794817bc3d1f0a33f4cc263

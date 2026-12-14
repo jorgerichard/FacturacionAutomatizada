@@ -54,13 +54,28 @@ businessflow/
    ```
    El comando `npm run dev` inicia Compose y el frontend en `http://localhost:3000`; `start-dev.ps1` hace lo mismo en Windows. Gateway está disponible en `http://localhost:8080` y BFF en `http://localhost:8090`. Backend no publica su puerto en la configuración base; para diagnóstico local, el override lo liga a `127.0.0.1:8085`.
 
+### RabbitMQ: instalaciones nuevas y existentes
+
+- **Instalación nueva:** no necesita `docker-compose.local.yml`. El Compose compartido usa el nombre de servicio `rabbitmq` y un volumen administrado por Compose (`rabbitmq_data`). Los dos scripts de arranque añaden el override local automáticamente solo si el archivo existe.
+- **Instalación existente en esta notebook:** `docker-compose.local.yml` conserva fuera de Git la identidad local de RabbitMQ y la referencia exacta a su volumen actual. No lo borres ni lo reemplaces por el de otra máquina. Si haces un clon nuevo, recupera tu copia local antes de iniciar servicios. No arranques el stack existente sin verificar primero que el override apunta al volumen esperado.
+- Puedes revisar la configuración efectiva sin iniciar ni detener contenedores:
+  ```powershell
+  docker compose -f .\docker-compose.yml -f .\docker-compose.local.yml config
+  ```
+  Esta preparación no detiene RabbitMQ ni ejecuta operaciones sobre volúmenes.
+
 ## Persistencia y seguridad de red
 
 - Backend, Customer, Billing, Auth y Receipt usan esquemas MySQL separados según su propiedad (`businessflow`, `customer_db`, `billing_db`, `auth_db`, `receipt_db`) y Flyway con Hibernate `validate`. Auth y Receipt reciben su primera tabla mediante migraciones aditivas; los datos que solo existían en H2/memoria no son transferibles después de detener esos procesos.
 - Gateway es el punto de entrada público de desarrollo en `http://localhost:8080`. Los servicios de negocio no publican puertos en el host; BFF, MySQL, RabbitMQ, Redis y herramientas locales quedan ligados a loopback cuando se publican.
-- Para pruebas que necesiten acceder directamente a los puertos de microservicios, usa el override local, que solo los liga a `127.0.0.1`:
+- Para pruebas que necesiten acceder directamente a los puertos de microservicios, usa el override de diagnóstico, que solo los liga a `127.0.0.1`. Si existe el archivo RabbitMQ local, inclúyelo también:
   ```powershell
-  docker compose -f .\docker-compose.yml -f .\docker-compose.debug.yml up -d --build
+  $composeFiles = @("-f", ".\docker-compose.yml")
+  if (Test-Path .\docker-compose.local.yml) {
+    $composeFiles += @("-f", ".\docker-compose.local.yml")
+  }
+  $composeFiles += @("-f", ".\docker-compose.debug.yml", "up", "-d", "--build")
+  docker compose @composeFiles
   ```
 - En producción, añade TLS y un proxy perimetral, restringe puertos de administración y métricas, aplica autorización o mTLS servicio a servicio, gestiona/rota secretos fuera de Compose y conserva reglas de red de mínimo privilegio. El acceso por Gateway no sustituye estos controles internos.
 - Las boletas son comprobantes internos; no se declara integración tributaria con el SII.
