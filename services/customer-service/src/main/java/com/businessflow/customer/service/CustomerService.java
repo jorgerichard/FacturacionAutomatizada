@@ -53,7 +53,7 @@ public class CustomerService {
 
     private CustomerEntity find(Long id) {
         return repository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado: " + id));
+                .orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
     private void validate(CustomerRequest request) {

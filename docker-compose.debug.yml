@@ -1,0 +1,19 @@
+services:
+  auth-service:
+    ports:
+      - "127.0.0.1:8081:8081"
+  customer-service:
+    ports:
+      - "127.0.0.1:8082:8082"
+  catalog-service:
+    ports:
+      - "127.0.0.1:8083:8083"
+  billing-service:
+    ports:
+      - "127.0.0.1:8084:8084"
+  receipt-service:
+    ports:
+      - "127.0.0.1:8087:8087"
+  backend:
+    ports:
+      - "127.0.0.1:8085:8085"

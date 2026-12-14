@@ -42,41 +42,57 @@ businessflow/
 1. Abre la landing page en el navegador.
 2. Revisa la arquitectura y el roadmap.
 3. Usa la infraestructura base como punto de partida para el desarrollo.
-4. Para arrancar la app completa en local, ejecuta cualquiera de estas opciones:
+4. Completa `.env` con credenciales locales y arranca los microservicios con Docker:
    ```powershell
+   Copy-Item .env.example .env
+   # Completa .env localmente; no compartas ni confirmes esos valores.
    npm run dev
    ```
    o bien:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\start-dev.ps1
    ```
-   Esto levanta:
-   - Backend en http://localhost:8080
-   - Frontend en http://localhost:3000
-   - Health check en http://localhost:8080/api/health
+   El comando `npm run dev` inicia Compose y el frontend en `http://localhost:3000`; `start-dev.ps1` hace lo mismo en Windows. Gateway está disponible en `http://localhost:8080` y BFF en `http://localhost:8090`. Backend no publica su puerto en la configuración base; para diagnóstico local, el override lo liga a `127.0.0.1:8085`.
 
-## Próximos pasos
+### RabbitMQ: instalaciones nuevas y existentes
 
-- Implementar el frontend React
-- Definir contratos de API con OpenAPI
-- Crear el servicio de autenticación
-- Desarrollar el módulo de clientes y productos
-- Conectar la facturación electrónica al motor tributario
+- **Instalación nueva:** no necesita `docker-compose.local.yml`. El Compose compartido usa el nombre de servicio `rabbitmq` y un volumen administrado por Compose (`rabbitmq_data`). Los dos scripts de arranque añaden el override local automáticamente solo si el archivo existe.
+- **Instalación existente en esta notebook:** `docker-compose.local.yml` conserva fuera de Git la identidad local de RabbitMQ y la referencia exacta a su volumen actual. No lo borres ni lo reemplaces por el de otra máquina. Si haces un clon nuevo, recupera tu copia local antes de iniciar servicios. No arranques el stack existente sin verificar primero que el override apunta al volumen esperado.
+- Puedes revisar la configuración efectiva sin iniciar ni detener contenedores:
+  ```powershell
+  docker compose -f .\docker-compose.yml -f .\docker-compose.local.yml config
+  ```
+  Esta preparación no detiene RabbitMQ ni ejecuta operaciones sobre volúmenes.
+
+## Persistencia y seguridad de red
+
+- Backend, Customer, Billing, Auth y Receipt usan esquemas MySQL separados según su propiedad (`businessflow`, `customer_db`, `billing_db`, `auth_db`, `receipt_db`) y Flyway con Hibernate `validate`. Auth y Receipt reciben su primera tabla mediante migraciones aditivas; los datos que solo existían en H2/memoria no son transferibles después de detener esos procesos.
+- Gateway es el punto de entrada público de desarrollo en `http://localhost:8080`. Los servicios de negocio no publican puertos en el host; BFF, MySQL, RabbitMQ, Redis y herramientas locales quedan ligados a loopback cuando se publican.
+- Para pruebas que necesiten acceder directamente a los puertos de microservicios, usa el override de diagnóstico, que solo los liga a `127.0.0.1`. Si existe el archivo RabbitMQ local, inclúyelo también:
+  ```powershell
+  $composeFiles = @("-f", ".\docker-compose.yml")
+  if (Test-Path .\docker-compose.local.yml) {
+    $composeFiles += @("-f", ".\docker-compose.local.yml")
+  }
+  $composeFiles += @("-f", ".\docker-compose.debug.yml", "up", "-d", "--build")
+  docker compose @composeFiles
+  ```
+- En producción, añade TLS y un proxy perimetral, restringe puertos de administración y métricas, aplica autorización o mTLS servicio a servicio, gestiona/rota secretos fuera de Compose y conserva reglas de red de mínimo privilegio. El acceso por Gateway no sustituye estos controles internos.
+- Las boletas son comprobantes internos; no se declara integración tributaria con el SII.
 
 ## Ejecutar con MySQL
 
-1. Levantar la base de datos local:
+1. Copiar `.env.example` a `.env` y sustituir los valores de ejemplo por las credenciales existentes de MySQL y RabbitMQ, una clave JWT local de al menos 32 bytes, las contraseñas de Admin/Grafana y cuentas de desarrollo autorizadas. No reutilices valores de ejemplo al conectar servicios con datos existentes.
+2. Validar la configuración:
    ```bash
-   docker compose up -d
+   docker compose config --quiet
    ```
-   La base de datos MySQL estará disponible en `localhost:3311`.
-2. Ejecutar la API con el perfil MySQL:
+3. Iniciar Compose y el frontend:
    ```bash
-   cd backend
-   mvn spring-boot:run -Dspring-boot.run.profiles=mysql
+   npm run dev
    ```
-
-La app seguirá usando H2 por defecto si no se especifica el perfil `mysql`.
+MySQL estará disponible en `localhost:3311` después de que Compose inicie correctamente.
+El backend usa MySQL por defecto y H2 se conserva únicamente para sus pruebas. Hibernate valida el esquema y no debe crear ni modificar tablas automáticamente.
 
 ## Enviar boletas por correo
 
@@ -92,3 +108,5 @@ docker compose up -d --build receipt-service
 ```
 
 `SMTP_PASSWORD` debe ser una clave de aplicación del proveedor, no la contraseña personal. Si `SMTP_HOST` queda vacío, la boleta se crea normalmente pero no se intenta enviar correo.
+
+Las boletas de este MVP son comprobantes internos de BusinessFlow. No son documentos tributarios electrónicos y el repositorio no acredita una integración con el SII.

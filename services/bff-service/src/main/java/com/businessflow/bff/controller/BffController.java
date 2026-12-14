@@ -27,9 +27,7 @@ public class BffController {
                 .uri("http://auth-service:8081/api/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/auth/me")
@@ -41,9 +39,7 @@ public class BffController {
         return webClient.get()
                 .uri("http://auth-service:8081/api/auth/me")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/customers")
@@ -53,12 +49,9 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.get()
-                .uri("http://backend:8085/api/customers")
+                .uri("http://gateway-service:8080/api/customers")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()))
-                .onErrorResume(WebClientResponseException.class, ex -> Mono.just(ResponseEntity.status(ex.getStatusCode()).body(Map.of("error", ex.getResponseBodyAsString()))));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PostMapping("/customers")
@@ -69,13 +62,11 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.post()
-                .uri("http://backend:8085/api/customers")
+                .uri("http://gateway-service:8080/api/customers")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PutMapping("/customers/{id}")
@@ -87,13 +78,11 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.put()
-                .uri("http://backend:8085/api/customers/" + id)
+                .uri("http://gateway-service:8080/api/customers/" + id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/products")
@@ -103,11 +92,9 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.get()
-                .uri("http://backend:8085/api/products")
+                .uri("http://gateway-service:8080/api/products")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PutMapping("/products/{id}")
@@ -119,13 +106,11 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.put()
-                .uri("http://backend:8085/api/products/" + id)
+                .uri("http://gateway-service:8080/api/products/" + id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/dashboard")
@@ -135,11 +120,9 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.get()
-                .uri("http://backend:8085/api/dashboard")
+                .uri("http://gateway-service:8080/api/dashboard")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/inventory")
@@ -149,11 +132,9 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.get()
-                .uri("http://backend:8085/api/inventory")
+                .uri("http://gateway-service:8080/api/inventory")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/quotations")
@@ -163,11 +144,9 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.get()
-                .uri("http://backend:8085/api/quotations")
+                .uri("http://gateway-service:8080/api/quotations")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PostMapping("/quotations")
@@ -178,13 +157,11 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.post()
-                .uri("http://backend:8085/api/quotations")
+                .uri("http://gateway-service:8080/api/quotations")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @GetMapping("/invoices")
@@ -194,11 +171,22 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.get()
-                .uri("http://backend:8085/api/invoices")
+                .uri("http://gateway-service:8080/api/invoices")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
+    @GetMapping("/invoices/{id}")
+    public Mono<ResponseEntity<Object>> invoice(@PathVariable Long id,
+                                                @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) {
+            headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return webClient.get()
+                .uri("http://gateway-service:8080/api/invoices/" + id)
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PostMapping("/invoices")
@@ -209,13 +197,38 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.post()
-                .uri("http://backend:8085/api/invoices")
+                .uri("http://gateway-service:8080/api/invoices")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
+    @GetMapping("/receipts")
+    public Mono<ResponseEntity<Object>> receipts(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) {
+            headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return webClient.get()
+                .uri("http://gateway-service:8080/api/receipts")
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
+    @PostMapping("/receipts")
+    public Mono<ResponseEntity<Object>> createReceipt(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                                      @RequestBody Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) {
+            headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return webClient.post()
+                .uri("http://gateway-service:8080/api/receipts")
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PutMapping("/invoices/{id}")
@@ -227,13 +240,11 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.put()
-                .uri("http://backend:8085/api/invoices/" + id)
+                .uri("http://gateway-service:8080/api/invoices/" + id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
     @PutMapping("/invoices/{id}/payment-status")
@@ -245,12 +256,16 @@ public class BffController {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         }
         return webClient.put()
-                .uri("http://backend:8085/api/invoices/" + id + "/payment-status")
+                .uri("http://gateway-service:8080/api/invoices/" + id + "/payment-status")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve()
-                .toEntity(Object.class)
-                .map(entity -> ResponseEntity.status(entity.getStatusCode()).body(entity.getBody()));
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
+    @ExceptionHandler(WebClientResponseException.class)
+    public ResponseEntity<Object> handleDownstreamError(WebClientResponseException ex) {
+        return ResponseEntity.status(ex.getStatusCode())
+                .body(Map.of("error", ex.getResponseBodyAsString()));
     }
 }
