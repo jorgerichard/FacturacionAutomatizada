@@ -1,0 +1,98 @@
+
+name: BusinessFlow CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - feature/billing-customer-integration
+
+permissions:
+  contents: read
+
+jobs:
+  java-tests:
+    name: Java - Maven tests
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - backend
+          - services/auth-service
+          - services/customer-service
+          - services/catalog-service
+          - services/billing-service
+          - services/receipt-service
+          - services/gateway-service
+          - services/bff-service
+          - services/eureka-server
+          - services/admin-server
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: ${{ matrix.module }}/pom.xml
+
+      - name: Run Maven tests
+        run: mvn --batch-mode -f "${{ matrix.module }}/pom.xml" test
+
+  frontend-build:
+    name: React - Production build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Build frontend
+        run: npm run build
+        working-directory: frontend
+
+  compose-validation:
+    name: Docker Compose - Validation
+    runs-on: ubuntu-latest
+
+    env:
+      DB_PASSWORD: ci-placeholder-only
+      MYSQL_ROOT_PASSWORD: ci-placeholder-only
+      RABBITMQ_PASSWORD: ci-placeholder-only
+      RABBITMQ_MONITOR_PASSWORD: ci-placeholder-only
+      JWT_SECRET: ci-placeholder-only-not-for-runtime-2026
+      ADMIN_SERVER_PASSWORD: ci-placeholder-only
+      GRAFANA_ADMIN_PASSWORD: ci-placeholder-only
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: ci-placeholder-only
+      BUSINESSFLOW_SEED_USER_USERNAME: ci-user
+      BUSINESSFLOW_SEED_USER_PASSWORD: ci-placeholder-only
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
+
+      - name: Validate debug override
+        run: docker compose -f docker-compose.yml -f docker-compose.debug.yml config --quiet
