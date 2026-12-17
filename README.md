@@ -126,3 +126,15 @@ En **Facturas** y **Boletas**, usa **Descargar PDF** en la fila del registro. La
 con el token de la sesión, aplica los mismos permisos de lectura y devuelve un adjunto sin caché.
 El documento usa los datos guardados y se identifica como **interno, no válido como DTE del SII**.
 La descarga no envía correos, no cambia el estado de pago y no emite nuevos registros.
+
+### Prueba de correo con PDF adjunto (sin envío externo)
+
+Desde la raíz: `mvn -f services/bff-service/pom.xml -Dtest=BusinessDocumentHttpTest test`.
+La prueba descarga ambos tipos de PDF con datos ficticios y los envía a un buzón SMTP
+levantado dentro de la prueba, en `127.0.0.1`, sin credenciales ni conexión a un proveedor de correo.
+Comprueba el destinatario de prueba, el tipo de documento y que los bytes del adjunto
+coincidan con el PDF descargado.
+
+El BFF solo incorpora la composición del mensaje, **sin botón, API ni disparador para enviar**
+a clientes. No modifica el correo HTML manual existente de Receipt. Para habilitar envíos reales
+quedan por definir el destinatario validado, el disparador, el registro de entrega y los reintentos.

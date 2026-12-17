@@ -1,6 +1,11 @@
 package com.businessflow.bff.document;
 
+import com.icegreen.greenmail.util.GreenMail;
+import com.icegreen.greenmail.util.ServerSetup;
 import com.sun.net.httpserver.HttpExchange;
+import jakarta.mail.Multipart;
+import jakarta.mail.Part;
+import jakarta.mail.internet.MimeMessage;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -15,6 +20,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -24,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class BusinessDocumentHttpTest {
@@ -67,6 +74,74 @@ class BusinessDocumentHttpTest {
         assertNoPdf(get("/api/receipts/receipt-43/pdf", "forbidden"), HttpStatus.FORBIDDEN);
         assertNoPdf(get("/api/receipts/unknown/pdf", "allowed"), HttpStatus.NOT_FOUND);
         assertNoPdf(get("/api/invoices/999/pdf", "allowed"), HttpStatus.BAD_GATEWAY);
+    }
+
+    @Test
+    void mailsBothDownloadedPdfsToAnIsolatedLocalSmtpMailbox() throws Exception {
+        String testMailbox = "documentos@example.test";
+        var sandbox = new GreenMail(new ServerSetup(0, "127.0.0.1", ServerSetup.PROTOCOL_SMTP));
+        sandbox.start();
+        try {
+            sandbox.setUser(testMailbox, testMailbox, "local-only");
+            var smtp = new JavaMailSenderImpl();
+            smtp.setHost("127.0.0.1");
+            smtp.setPort(sandbox.getSmtp().getPort());
+            smtp.getJavaMailProperties().setProperty("mail.smtp.connectiontimeout", "3000");
+            smtp.getJavaMailProperties().setProperty("mail.smtp.timeout", "3000");
+            smtp.getJavaMailProperties().setProperty("mail.smtp.writetimeout", "3000");
+
+            var invoice = get("/api/invoices/42/pdf", "allowed");
+            var receipt = get("/api/receipts/receipt-43/pdf", "allowed");
+            assertThat(invoice.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(receipt.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+            sendPreview(smtp, testMailbox, BusinessDocumentMail.DocumentType.INVOICE, invoice);
+            sendPreview(smtp, testMailbox, BusinessDocumentMail.DocumentType.RECEIPT, receipt);
+
+            assertThat(sandbox.waitForIncomingEmail(4000, 2)).isTrue();
+            MimeMessage[] received = sandbox.getReceivedMessages();
+            assertThat(received).hasSize(2);
+            assertMail(received[0], testMailbox, "Factura interna", invoice);
+            assertMail(received[1], testMailbox, "Comprobante interno de boleta", receipt);
+        } finally {
+            sandbox.stop();
+        }
+    }
+
+    @Test
+    void rejectsNonPdfOrMismatchedFilenameBeforePreparingMail() {
+        var smtp = new JavaMailSenderImpl();
+        assertThatThrownBy(() -> BusinessDocumentMail.compose(smtp.createMimeMessage(),
+                BusinessDocumentMail.DocumentType.INVOICE, "pruebas@example.test", "documentos@example.test",
+                "factura-FAC-00042.pdf", "not a PDF".getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> BusinessDocumentMail.compose(smtp.createMimeMessage(),
+                BusinessDocumentMail.DocumentType.RECEIPT, "pruebas@example.test", "documentos@example.test",
+                "factura-FAC-00042.pdf", "%PDF-1.4".getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private void sendPreview(JavaMailSenderImpl smtp, String mailbox, BusinessDocumentMail.DocumentType type,
+                             ResponseEntity<byte[]> response) throws Exception {
+        smtp.send(BusinessDocumentMail.compose(smtp.createMimeMessage(), type, "pruebas@example.test", mailbox,
+                response.getHeaders().getContentDisposition().getFilename(), response.getBody()));
+    }
+
+    private void assertMail(MimeMessage message, String mailbox, String subject, ResponseEntity<byte[]> original)
+            throws Exception {
+        assertThat(message.getSubject()).isEqualTo(subject + " | BusinessFlow");
+        assertThat(message.getAllRecipients()).extracting(Object::toString).containsExactly(mailbox);
+        assertThat(message.getContent()).isInstanceOf(Multipart.class);
+        Multipart contents = (Multipart) message.getContent();
+        assertThat(contents.getCount()).isEqualTo(2);
+        assertThat(contents.getBodyPart(0).getContent().toString()).contains("no es válido como DTE del SII");
+        var attachment = contents.getBodyPart(1);
+        assertThat(attachment.getDisposition()).isEqualToIgnoringCase(Part.ATTACHMENT);
+        assertThat(attachment.isMimeType("application/pdf")).isTrue();
+        assertThat(attachment.getFileName()).isEqualTo(original.getHeaders().getContentDisposition().getFilename());
+        try (var stream = attachment.getInputStream()) {
+            assertThat(stream.readAllBytes()).isEqualTo(original.getBody());
+        }
     }
 
     private ResponseEntity<byte[]> get(String path, String token) {
