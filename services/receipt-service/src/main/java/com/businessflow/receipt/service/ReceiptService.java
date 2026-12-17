@@ -9,7 +9,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import jakarta.persistence.EntityManager;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class ReceiptService {
@@ -18,17 +24,20 @@ public class ReceiptService {
     private final CustomerIntegrationClient customerIntegrationClient;
     private final RabbitEventPublisher rabbitEventPublisher;
     private final ReceiptEmailService receiptEmailService;
+    private final EntityManager entityManager;
 
     public ReceiptService(ReceiptRepository receiptRepository,
                           BillingIntegrationClient billingIntegrationClient,
                           CustomerIntegrationClient customerIntegrationClient,
                           RabbitEventPublisher rabbitEventPublisher,
-                          ReceiptEmailService receiptEmailService) {
+                          ReceiptEmailService receiptEmailService,
+                          EntityManager entityManager) {
         this.receiptRepository = receiptRepository;
         this.billingIntegrationClient = billingIntegrationClient;
         this.customerIntegrationClient = customerIntegrationClient;
         this.rabbitEventPublisher = rabbitEventPublisher;
         this.receiptEmailService = receiptEmailService;
+        this.entityManager = entityManager;
     }
 
     public Receipt create(Receipt receipt) {
@@ -48,23 +57,24 @@ public class ReceiptService {
         return saved;
     }
 
-    public Receipt createFromInvoiceEvent(String invoiceId,
-                                          String invoiceNumber,
-                                          String customerName,
-                                          double amount,
-                                          String currency) {
-        Receipt receipt = new Receipt(
-                invoiceId,
-                null,
-                amount,
-                currency == null || currency.isBlank() ? "CLP" : currency,
-                "Generado automaticamente desde factura " + invoiceNumber
-        );
+    @Transactional
+    public void createFromPaymentEvent(long invoiceId, String invoiceNumber, long customerId,
+                                       String customerName, double amount, String currency, Instant confirmedAt) {
+        String receiptId = UUID.nameUUIDFromBytes(("businessflow:invoice-paid:" + invoiceId)
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        if (receiptRepository.existsById(receiptId)) {
+            return;
+        }
+        Receipt receipt = new Receipt(Long.toString(invoiceId), Long.toString(customerId), amount, currency,
+                "Comprobante interno de pago de factura " + invoiceNumber);
+        receipt.setId(receiptId);
         receipt.setCustomerName(customerName);
+        receipt.setCreatedAt(confirmedAt);
         receipt.setStatus("VALIDATED");
-        Receipt saved = receiptRepository.save(receipt);
-        rabbitEventPublisher.publishReceiptCreated(saved);
-        return saved;
+        // Insert only: simultaneous redeliveries cannot overwrite the same receipt.
+        entityManager.persist(receipt);
+        entityManager.flush();
+        rabbitEventPublisher.publishReceiptCreated(receipt);
     }
 
     public List<Receipt> listAll() {

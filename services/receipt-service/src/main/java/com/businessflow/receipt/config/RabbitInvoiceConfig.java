@@ -13,8 +13,8 @@ public class RabbitInvoiceConfig {
 
     public static final String BILLING_EXCHANGE = "billing-events";
     public static final String RECEIPT_EXCHANGE = "receipt-events";
-    public static final String INVOICE_CREATED_QUEUE = "receipt.invoice.created.queue";
-    public static final String INVOICE_CREATED_ROUTING_KEY = "invoice.created";
+    public static final String INVOICE_PAID_QUEUE = "receipt.invoice.paid.queue";
+    public static final String INVOICE_PAID_ROUTING_KEY = "invoice.paid";
 
     @Bean
     public TopicExchange billingExchange() {
@@ -27,15 +27,15 @@ public class RabbitInvoiceConfig {
     }
 
     @Bean
-    public Queue invoiceCreatedQueue() {
-        return new Queue(INVOICE_CREATED_QUEUE, true);
+    public Queue invoicePaidQueue() {
+        return new Queue(INVOICE_PAID_QUEUE, true);
     }
 
     @Bean
-    public Binding invoiceCreatedBinding(Queue invoiceCreatedQueue, TopicExchange billingExchange) {
-        return BindingBuilder.bind(invoiceCreatedQueue)
+    public Binding invoicePaidBinding(Queue invoicePaidQueue, TopicExchange billingExchange) {
+        return BindingBuilder.bind(invoicePaidQueue)
                 .to(billingExchange)
-                .with(INVOICE_CREATED_ROUTING_KEY);
+                .with(INVOICE_PAID_ROUTING_KEY);
     }
 
     @Bean

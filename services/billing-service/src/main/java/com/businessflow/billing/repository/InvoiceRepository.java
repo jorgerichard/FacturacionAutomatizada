@@ -3,7 +3,15 @@ package com.businessflow.billing.repository;
 import com.businessflow.billing.entity.InvoiceEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
+import java.util.Optional;
 
 @Repository
 public interface InvoiceRepository extends JpaRepository<InvoiceEntity, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select invoice from InvoiceEntity invoice where invoice.id = :id")
+    Optional<InvoiceEntity> findByIdForPaymentUpdate(@Param("id") Long id);
 }

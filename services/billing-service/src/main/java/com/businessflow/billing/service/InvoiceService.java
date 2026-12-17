@@ -6,6 +6,8 @@ import com.businessflow.billing.dto.InvoiceStatusUpdateRequest;
 import com.businessflow.billing.dto.PaymentStatusUpdateRequest;
 import com.businessflow.billing.entity.InvoiceEntity;
 import com.businessflow.billing.entity.InvoiceSequenceEntity;
+import com.businessflow.billing.entity.PaymentReceiptEvent;
+import com.businessflow.billing.repository.PaymentReceiptEventRepository;
 import com.businessflow.billing.integration.CustomerIntegrationClient;
 import com.businessflow.billing.integration.InvoiceEventPublisher;
 import com.businessflow.billing.repository.InvoiceRepository;
@@ -25,15 +27,18 @@ public class InvoiceService {
     private final InvoiceSequenceRepository invoiceSequenceRepository;
     private final InvoiceEventPublisher invoiceEventPublisher;
     private final CustomerIntegrationClient customerIntegrationClient;
+    private final PaymentReceiptEventRepository paymentReceiptEvents;
 
     public InvoiceService(InvoiceRepository invoiceRepository,
                           InvoiceSequenceRepository invoiceSequenceRepository,
                           InvoiceEventPublisher invoiceEventPublisher,
-                          CustomerIntegrationClient customerIntegrationClient) {
+                          CustomerIntegrationClient customerIntegrationClient,
+                          PaymentReceiptEventRepository paymentReceiptEvents) {
         this.invoiceRepository = invoiceRepository;
         this.invoiceSequenceRepository = invoiceSequenceRepository;
         this.invoiceEventPublisher = invoiceEventPublisher;
         this.customerIntegrationClient = customerIntegrationClient;
+        this.paymentReceiptEvents = paymentReceiptEvents;
     }
 
     public List<InvoiceResponse> listInvoices() {
@@ -89,12 +94,25 @@ public class InvoiceService {
         return toResponse(invoiceRepository.save(entity));
     }
 
+    @Transactional
     public InvoiceResponse updatePaymentStatus(Long id, PaymentStatusUpdateRequest request) {
-        if (request == null || request.paymentStatus() == null || request.paymentStatus().isBlank()) {
-            throw new IllegalArgumentException("El estado de pago es obligatorio");
+        String status = request == null || request.paymentStatus() == null ? "" : request.paymentStatus().trim();
+        if (!"Pendiente".equals(status) && !"Pagada".equals(status)) {
+            throw new IllegalArgumentException("El estado de pago debe ser Pendiente o Pagada");
         }
-        InvoiceEntity entity = findById(id);
-        entity.setPaymentStatus(request.paymentStatus().trim());
+        InvoiceEntity entity = invoiceRepository.findByIdForPaymentUpdate(id)
+                .orElseThrow(() -> new IllegalArgumentException("Factura no encontrada: " + id));
+        if ("Pagada".equals(status) && !"Pagada".equals(entity.getPaymentStatus())
+                && !paymentReceiptEvents.existsById(id)) {
+            if (entity.getCustomerId() == null || entity.getCustomerId() <= 0
+                    || entity.getCustomerName() == null || entity.getCustomerName().isBlank()
+                    || entity.getNumber() == null || entity.getNumber().isBlank()
+                    || entity.getTotal() == null || !Double.isFinite(entity.getTotal()) || entity.getTotal() <= 0) {
+                throw new IllegalArgumentException("La factura debe tener cliente, folio interno y total válido para registrar su pago");
+            }
+            paymentReceiptEvents.save(new PaymentReceiptEvent(entity));
+        }
+        entity.setPaymentStatus(status);
         return toResponse(invoiceRepository.save(entity));
     }
 

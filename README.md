@@ -110,3 +110,11 @@ docker compose up -d --build receipt-service
 `SMTP_PASSWORD` debe ser una clave de aplicación del proveedor, no la contraseña personal. Si `SMTP_HOST` queda vacío, la boleta se crea normalmente pero no se intenta enviar correo.
 
 Las boletas de este MVP son comprobantes internos de BusinessFlow. No son documentos tributarios electrónicos y el repositorio no acredita una integración con el SII.
+
+### Comprobante automático al registrar el pago
+
+- Crear una factura conserva el evento `invoice.created`, pero ya no genera una boleta automática.
+- Marcar la factura como `Pagada` por el flujo administrativo guarda el estado y una solicitud de comprobante en la misma transacción de Billing. Un publicador reintenta hasta recibir confirmación de entrega de RabbitMQ a la cola durable `receipt.invoice.paid.queue`. Receipt guarda un único comprobante **automático** por factura, aun si el mensaje llega más de una vez.
+- La nueva V3 de Billing es aditiva. En RabbitMQ con una cuenta de acceso restringido, habilitar la nueva cola y su binding `billing-events` / `invoice.paid` antes de probar; no borrar el volumen ni la cola histórica. No correr conjuntamente con una versión anterior de Receipt que consuma `invoice.created`. En bases existentes, acordar con el equipo el retiro del binding anterior para que no acumule nuevos mensajes; conservar los mensajes históricos hasta revisarlos.
+- Los registros históricos no se modifican ni se usan como evidencia de pago. No se reprocesan facturas ya marcadas pagadas. La reversa administrativa en Billing no anula comprobantes ya emitidos; un flujo de anulación queda pendiente.
+- Este flujo no activa correo automático ni PDF, y no emite documentos tributarios. El formulario manual y su correo HTML previo se mantienen aparte.
