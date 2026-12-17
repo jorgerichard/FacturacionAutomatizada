@@ -19,18 +19,28 @@ public class ReceiptEmailService {
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final String host;
     private final String from;
+    private final boolean legacyAutoEnabled;
 
     public ReceiptEmailService(ObjectProvider<JavaMailSender> mailSenderProvider,
                                @Value("${spring.mail.host:}") String host,
-                               @Value("${receipt.mail.from}") String from) {
+                               @Value("${receipt.mail.from}") String from,
+                               @Value("${receipt.mail.legacy-auto-enabled:false}") boolean legacyAutoEnabled) {
         this.mailSenderProvider = mailSenderProvider;
         this.host = host;
         this.from = from;
+        this.legacyAutoEnabled = legacyAutoEnabled;
+    }
+
+    public boolean canSendAutomatically() {
+        return legacyAutoEnabled && !host.isBlank() && mailSenderProvider.getIfAvailable() != null;
     }
 
     public void send(Receipt receipt, Customer customer) {
+        if (!canSendAutomatically()) {
+            return;
+        }
         JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
-        if (host.isBlank() || mailSender == null || customer == null || customer.email() == null || customer.email().isBlank()) {
+        if (customer == null || customer.email() == null || customer.email().isBlank()) {
             log.info("Email de boleta {} omitido: SMTP o email del cliente no configurado", receipt.getId());
             return;
         }
@@ -43,9 +53,9 @@ public class ReceiptEmailService {
             helper.setSubject("Boleta " + receipt.getId() + " - BusinessFlow");
             helper.setText(buildBody(receipt, customer), true);
             mailSender.send(message);
-            log.info("Boleta {} enviada a {}", receipt.getId(), customer.email());
+            log.info("SMTP aceptó la boleta {}", receipt.getId());
         } catch (MessagingException | RuntimeException ex) {
-            log.warn("No se pudo enviar la boleta {} a {}: {}", receipt.getId(), customer.email(), ex.getMessage());
+            log.warn("SMTP no confirmó la boleta {}", receipt.getId());
         }
     }
 

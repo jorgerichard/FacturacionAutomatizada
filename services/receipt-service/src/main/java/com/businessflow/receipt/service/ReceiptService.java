@@ -51,7 +51,7 @@ public class ReceiptService {
 
         Receipt saved = receiptRepository.save(receipt);
         rabbitEventPublisher.publishReceiptCreated(saved);
-        if (saved.getCustomerId() != null && !saved.getCustomerId().isBlank()) {
+        if (receiptEmailService.canSendAutomatically() && saved.getCustomerId() != null && !saved.getCustomerId().isBlank()) {
             receiptEmailService.send(saved, customerIntegrationClient.findById(saved.getCustomerId()));
         }
         return saved;

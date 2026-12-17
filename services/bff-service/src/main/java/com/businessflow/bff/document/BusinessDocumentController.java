@@ -85,9 +85,7 @@ public class BusinessDocumentController {
     private ResponseEntity<byte[]> attachment(String resource, String id, JsonNode body) throws IOException {
         boolean invoice = "invoices".equals(resource);
         byte[] document = invoice ? pdf.invoice(body) : pdf.receipt(body);
-        String number = body.path("number").asText();
-        String identifier = invoice && number.matches("[a-zA-Z0-9_-]{1,48}") ? number : id;
-        String filename = (invoice ? "factura-" : "boleta-") + identifier + ".pdf";
+        String filename = BusinessDocumentPdf.filename(invoice, id, body);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(filename).build().toString())
                 .header("X-Content-Type-Options", "nosniff")

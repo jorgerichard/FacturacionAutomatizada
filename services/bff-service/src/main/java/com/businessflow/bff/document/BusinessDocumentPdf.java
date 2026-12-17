@@ -31,6 +31,12 @@ public class BusinessDocumentPdf {
     private static final DateTimeFormatter SANTIAGO_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
             .withZone(ZoneId.of("America/Santiago"));
 
+    static String filename(boolean invoice, String id, JsonNode data) {
+        String number = data.path("number").asText();
+        String identifier = invoice && number.matches("[a-zA-Z0-9_-]{1,48}") ? number : id;
+        return (invoice ? "factura-" : "boleta-") + identifier + ".pdf";
+    }
+
     public byte[] invoice(JsonNode data) throws IOException {
         return render("Factura interna", List.of(
                 new Item("Número interno", value(data, "number")),

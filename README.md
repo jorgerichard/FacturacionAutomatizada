@@ -94,20 +94,7 @@ businessflow/
 MySQL estará disponible en `localhost:3311` después de que Compose inicie correctamente.
 El backend usa MySQL por defecto y H2 se conserva únicamente para sus pruebas. Hibernate valida el esquema y no debe crear ni modificar tablas automáticamente.
 
-## Enviar boletas por correo
-
-Al crear una boleta, `receipt-service` consulta el email del cliente y envía un comprobante HTML por SMTP. Para activarlo, define estas variables antes de levantar Docker Compose:
-
-```powershell
-$env:SMTP_HOST = "smtp.gmail.com"
-$env:SMTP_PORT = "587"
-$env:SMTP_USERNAME = "tu-cuenta@gmail.com"
-$env:SMTP_PASSWORD = "tu-clave-de-aplicacion"
-$env:SMTP_FROM = "tu-cuenta@gmail.com"
-docker compose up -d --build receipt-service
-```
-
-`SMTP_PASSWORD` debe ser una clave de aplicación del proveedor, no la contraseña personal. Si `SMTP_HOST` queda vacío, la boleta se crea normalmente pero no se intenta enviar correo.
+## Entrega de documentos internos
 
 Las boletas de este MVP son comprobantes internos de BusinessFlow. No son documentos tributarios electrónicos y el repositorio no acredita una integración con el SII.
 
@@ -117,7 +104,7 @@ Las boletas de este MVP son comprobantes internos de BusinessFlow. No son docume
 - Marcar la factura como `Pagada` por el flujo administrativo guarda el estado y una solicitud de comprobante en la misma transacción de Billing. Un publicador reintenta hasta recibir confirmación de entrega de RabbitMQ a la cola durable `receipt.invoice.paid.queue`. Receipt guarda un único comprobante **automático** por factura, aun si el mensaje llega más de una vez.
 - La nueva V3 de Billing es aditiva. En RabbitMQ con una cuenta de acceso restringido, habilitar la nueva cola y su binding `billing-events` / `invoice.paid` antes de probar; no borrar el volumen ni la cola histórica. No correr conjuntamente con una versión anterior de Receipt que consuma `invoice.created`. En bases existentes, acordar con el equipo el retiro del binding anterior para que no acumule nuevos mensajes; conservar los mensajes históricos hasta revisarlos.
 - Los registros históricos no se modifican ni se usan como evidencia de pago. No se reprocesan facturas ya marcadas pagadas. La reversa administrativa en Billing no anula comprobantes ya emitidos; un flujo de anulación queda pendiente.
-- Este flujo no activa correo automático ni PDF, y no emite documentos tributarios. El formulario manual y su correo HTML previo se mantienen aparte.
+- El registro del pago no dispara un correo ni emite un documento tributario.
 
 ### Descargar factura o boleta como PDF
 
@@ -127,14 +114,17 @@ con el token de la sesión, aplica los mismos permisos de lectura y devuelve un 
 El documento usa los datos guardados y se identifica como **interno, no válido como DTE del SII**.
 La descarga no envía correos, no cambia el estado de pago y no emite nuevos registros.
 
-### Prueba de correo con PDF adjunto (sin envío externo)
+### Enviar el PDF por correo con confirmación
 
-Desde la raíz: `mvn -f services/bff-service/pom.xml -Dtest=BusinessDocumentHttpTest test`.
-La prueba descarga ambos tipos de PDF con datos ficticios y los envía a un buzón SMTP
-levantado dentro de la prueba, en `127.0.0.1`, sin credenciales ni conexión a un proveedor de correo.
-Comprueba el destinatario de prueba, el tipo de documento y que los bytes del adjunto
-coincidan con el PDF descargado.
+- El botón **Enviar por correo** aparece solo para administradores cuando el BFF tiene habilitado el correo manual. Muestra la dirección registrada en Clientes y el nombre del PDF; solo **Confirmar envío** lo envía. No se acepta una dirección escrita en el formulario.
+- La confirmación dura dos minutos, pertenece a la sesión que la abrió y se utiliza una sola vez. El servidor vuelve a leer el registro y el email antes de enviar. Si cambiaron, hay que solicitar una nueva vista previa.
+- Para enviar una boleta se verifica que coincida con el cliente, monto y moneda CLP de su factura pagada. Una boleta histórica sin un vínculo consistente no se envía por este flujo.
+- El servicio arranca con `DOCUMENT_MAIL_ENABLED=false`. Antes de habilitarlo en un ambiente de pruebas, configurar host SMTP, puerto y un remitente autorizado con las variables `DOCUMENT_MAIL_*` de `.env.example`, usando secretos fuera del repositorio. Se exige STARTTLS y validación del servidor; solo el SMTP local de pruebas sin credenciales puede desactivar STARTTLS. No habilitar el correo automático legado de Receipt al usar este flujo; `RECEIPT_MAIL_LEGACY_AUTO_ENABLED` también queda apagado por defecto.
+- Esta versión usa una sola instancia del BFF, con confirmaciones en memoria. Un reinicio invalida las confirmaciones pendientes. El servidor registra aceptación o error de SMTP, no entrega al destinatario. No hay reintentos automáticos ni registro durable de entrega; si el resultado es incierto, revisar el proveedor antes de volver a enviar.
 
-El BFF solo incorpora la composición del mensaje, **sin botón, API ni disparador para enviar**
-a clientes. No modifica el correo HTML manual existente de Receipt. Para habilitar envíos reales
-quedan por definir el destinatario validado, el disparador, el registro de entrega y los reintentos.
+### Pruebas sin envío externo
+
+Desde la raíz: `mvn -f services/bff-service/pom.xml test`. Con registros ficticios se prueban las descargas,
+los permisos, el cambio de destinatario y la confirmación de un solo uso. Las pruebas de correo usan
+un buzón SMTP que solo escucha en `127.0.0.1`; no usan credenciales ni se conectan a un proveedor externo.
+En `frontend/`, ejecutar `node --test` y `npm run build`.

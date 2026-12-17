@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { buildApiUrl } from './api';
 import { downloadBusinessPdf } from './documentDownload';
+import DocumentMailButton from './DocumentMailButton';
 
 const navItems = [
   { key: 'overview', label: 'Resumen', icon: '📊' },
@@ -31,6 +32,7 @@ function App() {
   const [authError, setAuthError] = useState('');
   const [statusError, setStatusError] = useState('');
   const [downloadingPdf, setDownloadingPdf] = useState('');
+  const [documentMailAvailable, setDocumentMailAvailable] = useState(false);
   const [customerForm, setCustomerForm] = useState({ name: '', rut: '', email: '' });
   const [quotationForm, setQuotationForm] = useState({ customerName: '', productName: '', quantity: '1' });
   const [feedback, setFeedback] = useState('');
@@ -62,6 +64,20 @@ function App() {
   const [invoiceEditForm, setInvoiceEditForm] = useState({ customerName: '', total: '' });
 
   const isAdmin = userRoles.includes('ADMIN');
+
+  useEffect(() => {
+    setDocumentMailAvailable(false);
+    if (!token || !isAdmin) return;
+    const controller = new AbortController();
+    fetch(buildApiUrl('/api/document-emails/availability'), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    }).then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!controller.signal.aborted) setDocumentMailAvailable(data?.enabled === true); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [token, isAdmin]);
+
   const pendingInvoices = invoices.filter((invoice) => invoice.paymentStatus !== 'Pagada').length;
   const recentCustomers = customers.slice(0, 3);
   const recentProducts = products.slice(0, 3);
@@ -1192,6 +1208,7 @@ function App() {
                                     {invoice.paymentStatus === 'Pagada' ? 'Marcar pendiente' : 'Marcar pagada'}
                                   </button>
                                   {renderPdfButton('factura', invoice.id)}
+                                  {isAdmin && documentMailAvailable && <DocumentMailButton fetchWithAuth={fetchWithAuth} kind="factura" id={invoice.id} />}
                                 </div>
                               </td>
                             </tr>
@@ -1338,7 +1355,12 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: receipt.status === 'VALIDATED' ? '#dcfce7' : '#fef3c7', color: receipt.status === 'VALIDATED' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{receipt.status}</span>
                             </td>
-                            <td style={{ padding: '0.85rem 1rem' }}>{renderPdfButton('boleta', receipt.id)}</td>
+                            <td style={{ padding: '0.85rem 1rem' }}>
+                              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                {renderPdfButton('boleta', receipt.id)}
+                                {isAdmin && documentMailAvailable && <DocumentMailButton fetchWithAuth={fetchWithAuth} kind="boleta" id={receipt.id} />}
+                              </div>
+                            </td>
                           </tr>
                         ))}
                       </tbody>

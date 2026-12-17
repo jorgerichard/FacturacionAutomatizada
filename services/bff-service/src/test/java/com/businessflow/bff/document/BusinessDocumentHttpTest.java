@@ -27,6 +27,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -142,6 +143,13 @@ class BusinessDocumentHttpTest {
         try (var stream = attachment.getInputStream()) {
             assertThat(stream.readAllBytes()).isEqualTo(original.getBody());
         }
+    }
+
+    @Test
+    void manualMailIsDisabledByDefault() {
+        assertThat(http.getForObject("/api/document-emails/availability", Map.class)).containsEntry("enabled", false);
+        assertThat(http.postForEntity("/api/document-emails/factura/42/preview", null, Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
     }
 
     private ResponseEntity<byte[]> get(String path, String token) {
