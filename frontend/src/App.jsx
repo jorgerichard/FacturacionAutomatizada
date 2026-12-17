@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { buildApiUrl } from './api';
+import { downloadBusinessPdf } from './documentDownload';
 
 const navItems = [
   { key: 'overview', label: 'Resumen', icon: '📊' },
@@ -29,6 +30,7 @@ function App() {
   const [userRoles, setUserRoles] = useState([]);
   const [authError, setAuthError] = useState('');
   const [statusError, setStatusError] = useState('');
+  const [downloadingPdf, setDownloadingPdf] = useState('');
   const [customerForm, setCustomerForm] = useState({ name: '', rut: '', email: '' });
   const [quotationForm, setQuotationForm] = useState({ customerName: '', productName: '', quantity: '1' });
   const [feedback, setFeedback] = useState('');
@@ -162,6 +164,34 @@ function App() {
       throw error;
     }
   };
+
+  const handleDownloadPdf = async (kind, id) => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(`${kind}-${id}`);
+    setStatusError('');
+    try {
+      const result = await downloadBusinessPdf(fetchWithAuth, kind, id);
+      if (!result.ok && result.status !== 401 && result.status !== 403) {
+        setStatusError(result.status === 404 ? 'El documento ya no está disponible.' : 'No se pudo descargar el PDF.');
+      }
+    } catch {
+      setStatusError('No se pudo descargar el PDF. Intenta de nuevo.');
+    } finally {
+      setDownloadingPdf('');
+    }
+  };
+
+  const renderPdfButton = (kind, id) => (
+    <button
+      type="button"
+      disabled={Boolean(downloadingPdf)}
+      onClick={() => handleDownloadPdf(kind, id)}
+      aria-label={`Descargar PDF de ${kind} ${id}`}
+      style={{ border: '1px solid #bfdbfe', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#eff6ff', color: '#1e3a8a', cursor: downloadingPdf ? 'wait' : 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}
+    >
+      {downloadingPdf === `${kind}-${id}` ? 'Descargando…' : 'Descargar PDF'}
+    </button>
+  );
 
   const handleApiError = (error) => {
     console.error(error);
@@ -1161,6 +1191,7 @@ function App() {
                                   <button onClick={() => handleUpdatePaymentStatus(invoice.id, invoice.paymentStatus === 'Pagada' ? 'Pendiente' : 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>
                                     {invoice.paymentStatus === 'Pagada' ? 'Marcar pendiente' : 'Marcar pagada'}
                                   </button>
+                                  {renderPdfButton('factura', invoice.id)}
                                 </div>
                               </td>
                             </tr>
@@ -1294,6 +1325,7 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Cliente</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Monto</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Estado</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Acción</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1306,6 +1338,7 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: receipt.status === 'VALIDATED' ? '#dcfce7' : '#fef3c7', color: receipt.status === 'VALIDATED' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{receipt.status}</span>
                             </td>
+                            <td style={{ padding: '0.85rem 1rem' }}>{renderPdfButton('boleta', receipt.id)}</td>
                           </tr>
                         ))}
                       </tbody>

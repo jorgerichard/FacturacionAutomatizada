@@ -118,3 +118,11 @@ Las boletas de este MVP son comprobantes internos de BusinessFlow. No son docume
 - La nueva V3 de Billing es aditiva. En RabbitMQ con una cuenta de acceso restringido, habilitar la nueva cola y su binding `billing-events` / `invoice.paid` antes de probar; no borrar el volumen ni la cola histórica. No correr conjuntamente con una versión anterior de Receipt que consuma `invoice.created`. En bases existentes, acordar con el equipo el retiro del binding anterior para que no acumule nuevos mensajes; conservar los mensajes históricos hasta revisarlos.
 - Los registros históricos no se modifican ni se usan como evidencia de pago. No se reprocesan facturas ya marcadas pagadas. La reversa administrativa en Billing no anula comprobantes ya emitidos; un flujo de anulación queda pendiente.
 - Este flujo no activa correo automático ni PDF, y no emite documentos tributarios. El formulario manual y su correo HTML previo se mantienen aparte.
+
+### Descargar factura o boleta como PDF
+
+En **Facturas** y **Boletas**, usa **Descargar PDF** en la fila del registro. Las rutas del BFF son
+`GET /api/invoices/{id}/pdf` y `GET /api/receipts/{id}/pdf`. El BFF consulta el detalle a través del Gateway
+con el token de la sesión, aplica los mismos permisos de lectura y devuelve un adjunto sin caché.
+El documento usa los datos guardados y se identifica como **interno, no válido como DTE del SII**.
+La descarga no envía correos, no cambia el estado de pago y no emite nuevos registros.
