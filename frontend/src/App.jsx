@@ -304,6 +304,43 @@ function App() {
   }, [token]);
 
   useEffect(() => {
+    if (!token || activeView !== 'receipts') return;
+    const controller = new AbortController();
+    let pending = false;
+
+    const loadReceipts = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const response = await fetch(buildApiUrl('/api/receipts'), {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        if (response.status === 401 && !controller.signal.aborted) {
+          handleLogout();
+          return;
+        }
+        if (response.ok) {
+          const data = await response.json();
+          if (!controller.signal.aborted) setReceipts(data);
+        }
+      } catch {
+        // Keep the visible list and retry while the receipts view is open.
+      } finally {
+        pending = false;
+      }
+    };
+
+    // Billing records payment before the asynchronous receipt is available.
+    loadReceipts();
+    const interval = setInterval(loadReceipts, 4000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [token, activeView]);
+
+  useEffect(() => {
     if (!token) {
       return;
     }

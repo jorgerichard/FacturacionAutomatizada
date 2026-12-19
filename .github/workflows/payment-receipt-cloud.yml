@@ -9,6 +9,7 @@ on:
       - '**/Dockerfile'
       - 'docker-compose*.yml'
       - 'frontend/package*.json'
+      - 'frontend/e2e/**'
 
 permissions:
   contents: read
@@ -19,7 +20,7 @@ concurrency:
 
 jobs:
   payment-documents:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
       COMPOSE_PROJECT_NAME: businessflow-documents-ci
@@ -31,9 +32,9 @@ jobs:
       JWT_SECRET: ci-only-fixture-key-not-for-production-2026
       ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
       GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
-      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin@example.test
       BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-admin-2026
-      BUSINESSFLOW_SEED_USER_USERNAME: ci-user
+      BUSINESSFLOW_SEED_USER_USERNAME: ci-user@example.test
       BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-user-2026
       BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
       DOCUMENT_MAIL_ENABLED: 'true'
@@ -267,6 +268,26 @@ jobs:
           assert len(matching_receipts()) == 1, "A duplicate receipt appeared later"
           print("Verified: both PDF downloads match both attachments in the test inbox", flush=True)
           PY
+
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/businessflow-browser" --no-audit --no-fund playwright@1.57.0
+          "$RUNNER_TEMP/businessflow-browser/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+
+      - name: Verify the flow from the BusinessFlow screens
+        run: |
+          PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/businessflow-browser/node_modules/playwright" \
+          BUSINESSFLOW_UI_EVIDENCE="$RUNNER_TEMP/businessflow-ui-evidence" \
+          node frontend/e2e/payment-documents.mjs
+
+      - name: Publish screenshots from the synthetic browser run
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: businessflow-ui-evidence
+          path: ${{ runner.temp }}/businessflow-ui-evidence/*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Show container diagnostics on failure
         if: failure()
