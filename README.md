@@ -164,3 +164,23 @@ En Compose el historial se guarda en el volumen `document_mail_history`.
 Conserva y respalda ese volumen si necesitas el historial. El almacenamiento
 actual es local al BFF y está pensado para una sola instancia; antes de escalar
 el servicio, usa un almacén central y define una política de retención.
+
+### Prueba aislada con Resend
+
+Usa `docker-compose.resend-staging.yml` solo en un Docker desechable, sin
+contenedores del proyecto ni datos reales. El Compose normal sigue con el
+correo apagado. El archivo adicional exige `RESEND_STAGING_FROM`, una clave
+de solo envío `RESEND_STAGING_API_KEY` y un único `RESEND_STAGING_RECIPIENT`.
+Inyecta la clave desde secretos del entorno; nunca la pegues en el chat,
+repositorio, artefactos ni registros.
+
+Arranca con `docker compose -f docker-compose.yml -f docker-compose.resend-staging.yml up -d --build`,
+tras compilar los JAR requeridos por el Compose base. La variante usa
+`smtp.resend.com:587` con STARTTLS obligatorio. Crea únicamente un cliente y
+una factura ficticios, revisa el destinatario y confirma el envío manual una
+sola vez. Una dirección simulada de Resend sirve para probar estados, no
+para demostrar recepción real: para eso, abre el adjunto en el buzón controlado
+y compara el estado del proveedor con el historial de BusinessFlow.
+
+- [SMTP](https://resend.com/docs/send-with-smtp)
+- [Direcciones simuladas](https://resend.com/changelog/sending-test-emails)

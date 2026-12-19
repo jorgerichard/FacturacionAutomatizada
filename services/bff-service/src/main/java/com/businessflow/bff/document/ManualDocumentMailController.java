@@ -88,10 +88,13 @@ public class ManualDocumentMailController {
     @PostMapping("/{kind}/{id}/preview")
     public ResponseEntity<Preview> preview(@PathVariable String kind, @PathVariable String id,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String auth) {
-        enabledTransport();
+        var smtp = enabledTransport();
         String session = adminSession(auth);
         DocumentRef ref = documentRef(kind, id);
         Snapshot data = resolve(ref, auth);
+        if (!smtp.allowsRecipient(data.recipient())) {
+            throw failure(HttpStatus.FORBIDDEN, "El destinatario no está autorizado para esta prueba");
+        }
         UUID key = UUID.randomUUID();
         Instant expires = Instant.now().plus(CONFIRMATION_TTL);
         store(key, new Draft(session, ref, data, expires));
@@ -111,6 +114,9 @@ public class ManualDocumentMailController {
         }
         Draft draft = take(key, session);
         Snapshot current = resolve(draft.ref(), auth);
+        if (!smtp.allowsRecipient(current.recipient())) {
+            throw failure(HttpStatus.FORBIDDEN, "El destinatario no está autorizado para esta prueba");
+        }
         if (!current.equals(draft.snapshot())) {
             throw failure(HttpStatus.CONFLICT, "Cambiaron el documento o el destinatario; revisa de nuevo");
         }

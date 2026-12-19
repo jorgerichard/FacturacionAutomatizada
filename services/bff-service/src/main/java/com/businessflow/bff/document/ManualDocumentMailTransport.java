@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 public class ManualDocumentMailTransport {
     private final JavaMailSenderImpl smtp = new JavaMailSenderImpl();
     private final String sender;
+    private final String testRecipient;
 
     public ManualDocumentMailTransport(
             @Value("${businessflow.document-mail.host:}") String host,
@@ -19,7 +20,8 @@ public class ManualDocumentMailTransport {
             @Value("${businessflow.document-mail.from:}") String sender,
             @Value("${businessflow.document-mail.username:}") String username,
             @Value("${businessflow.document-mail.password:}") String password,
-            @Value("${businessflow.document-mail.require-starttls:true}") boolean tls) throws MessagingException {
+            @Value("${businessflow.document-mail.require-starttls:true}") boolean tls,
+            @Value("${businessflow.document-mail.required-test-recipient:}") String testRecipient) throws MessagingException {
         if (host.isBlank() || port < 1 || port > 65535 || sender.isBlank()
                 || username.isBlank() != password.isBlank()) {
             throw new IllegalArgumentException("La configuración de correo manual está incompleta");
@@ -30,6 +32,14 @@ public class ManualDocumentMailTransport {
         }
         new InternetAddress(sender, true).validate();
         this.sender = sender;
+        this.testRecipient = testRecipient.strip();
+        if (!this.testRecipient.isEmpty()) {
+            var address = new InternetAddress(this.testRecipient, true);
+            address.validate();
+            if (address.isGroup() || address.getPersonal() != null || !address.getAddress().equals(this.testRecipient)) {
+                throw new IllegalArgumentException("El destinatario de pruebas debe ser una sola dirección");
+            }
+        }
         smtp.setHost(host);
         smtp.setPort(port);
         if (!username.isBlank()) {
@@ -46,8 +56,13 @@ public class ManualDocumentMailTransport {
         props.setProperty("mail.smtp.writetimeout", "5000");
     }
 
+    boolean allowsRecipient(String recipient) {
+        return testRecipient.isEmpty() || testRecipient.equals(recipient);
+    }
+
     public void send(BusinessDocumentMail.DocumentType type, String recipient, String filename, byte[] pdf)
             throws MessagingException {
+        if (!allowsRecipient(recipient)) throw new MessagingException("Destinatario fuera del entorno de pruebas");
         smtp.send(BusinessDocumentMail.compose(smtp.createMimeMessage(), type, sender, recipient, filename, pdf));
     }
 }
