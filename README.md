@@ -153,3 +153,14 @@ interna, descargas y adjuntos en un buzón local sin entrega externa.
 - Una confirmación no se reutiliza. Si el proveedor no confirma el resultado,
   revisa primero el registro SMTP o el buzón de destino antes de abrir una
   confirmación nueva. “SMTP aceptó” no acredita la entrega al destinatario.
+
+El botón **Ver historial de correo** muestra a administradores los últimos
+15 intentos de cada factura o boleta, incluso con el correo deshabilitado. Un
+intento se registra antes del contacto con SMTP. Si el proceso se detiene sin
+guardar el resultado, el historial lo muestra sin resultado registrado; no
+reintentes automáticamente. No se guardan destinatarios, tokens ni adjuntos.
+
+En Compose el historial se guarda en el volumen `document_mail_history`.
+Conserva y respalda ese volumen si necesitas el historial. El almacenamiento
+actual es local al BFF y está pensado para una sola instancia; antes de escalar
+el servicio, usa un almacén central y define una política de retención.

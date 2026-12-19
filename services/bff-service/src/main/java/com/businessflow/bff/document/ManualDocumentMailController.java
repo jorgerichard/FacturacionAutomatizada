@@ -30,10 +30,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -46,14 +48,16 @@ public class ManualDocumentMailController {
     private final WebClient gateway;
     private final BusinessDocumentPdf pdf;
     private final ObjectProvider<ManualDocumentMailTransport> transport;
+    private final DocumentMailHistory history;
     private final Map<UUID, Draft> drafts = new HashMap<>();
 
     public ManualDocumentMailController(WebClient.Builder builder, BusinessDocumentPdf pdf,
-                                        ObjectProvider<ManualDocumentMailTransport> transport,
+                                        ObjectProvider<ManualDocumentMailTransport> transport, DocumentMailHistory history,
                                         @Value("${businessflow.gateway-url:http://gateway-service:8080}") String gatewayUrl) {
         this.gateway = builder.baseUrl(gatewayUrl).build();
         this.pdf = pdf;
         this.transport = transport;
+        this.history = history;
     }
 
     @ExceptionHandler(ResponseStatusException.class)
@@ -66,6 +70,19 @@ public class ManualDocumentMailController {
     public ResponseEntity<Map<String, Boolean>> availability() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(Map.of("enabled", transport.getIfAvailable() != null));
+    }
+
+    @GetMapping("/{kind}/{id}/history")
+    public ResponseEntity<List<DocumentMailHistory.Entry>> history(@PathVariable String kind, @PathVariable String id,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String auth) {
+        adminSession(auth);
+        DocumentRef ref = documentRef(kind, id);
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(history.recent(ref.resource(), ref.id()));
+        } catch (SQLException ex) {
+            log.warn("No se pudo consultar el historial de correo");
+            throw failure(HttpStatus.SERVICE_UNAVAILABLE, "El historial de correo no está disponible");
+        }
     }
 
     @PostMapping("/{kind}/{id}/preview")
@@ -106,14 +123,33 @@ public class ManualDocumentMailController {
             throw failure(HttpStatus.INTERNAL_SERVER_ERROR, "No se pudo generar el PDF");
         }
         try {
+            history.start(key, draft.ref().resource(), draft.ref().id());
+        } catch (SQLException ex) {
+            log.warn("No se inició el registro de correo {}", key);
+            throw failure(HttpStatus.SERVICE_UNAVAILABLE, "Correo no enviado: no se pudo iniciar el registro");
+        }
+
+        try {
             var type = draft.ref().invoice() ? BusinessDocumentMail.DocumentType.INVOICE
                     : BusinessDocumentMail.DocumentType.RECEIPT;
             smtp.send(type, current.recipient(), current.filename(), attachment);
         } catch (MailException | MessagingException ex) {
+            try {
+                history.finish(key, DocumentMailHistory.State.SMTP_UNCONFIRMED);
+            } catch (SQLException auditError) {
+                log.warn("No se pudo cerrar el registro de correo {}", key);
+            }
             log.warn("SMTP no confirmó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
             throw failure(HttpStatus.BAD_GATEWAY, "SMTP no confirmó el envío");
         }
 
+        try {
+            history.finish(key, DocumentMailHistory.State.SMTP_ACCEPTED);
+        } catch (SQLException ex) {
+            log.error("SMTP aceptó el envío {}, pero no se pudo actualizar el historial", key);
+            throw failure(HttpStatus.SERVICE_UNAVAILABLE,
+                    "El servidor aceptó el correo, pero falló el registro. No vuelvas a enviarlo sin verificar");
+        }
         log.info("SMTP aceptó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
                 .body(Map.of("status", "SMTP_ACCEPTED"));

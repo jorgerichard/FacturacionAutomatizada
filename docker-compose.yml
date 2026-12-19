@@ -183,6 +183,7 @@ services:
       context: ./services/bff-service
     container_name: businessflow-bff
     environment:
+      BUSINESSFLOW_DOCUMENT_MAIL_HISTORY_URL: jdbc:h2:file:/var/lib/businessflow/document-mail-history
       BUSINESSFLOW_DOCUMENT_MAIL_ENABLED: ${DOCUMENT_MAIL_ENABLED:-false}
       BUSINESSFLOW_DOCUMENT_MAIL_HOST: ${DOCUMENT_MAIL_HOST:-}
       BUSINESSFLOW_DOCUMENT_MAIL_PORT: ${DOCUMENT_MAIL_PORT:-587}
@@ -190,6 +191,8 @@ services:
       BUSINESSFLOW_DOCUMENT_MAIL_USERNAME: ${DOCUMENT_MAIL_USERNAME:-}
       BUSINESSFLOW_DOCUMENT_MAIL_PASSWORD: ${DOCUMENT_MAIL_PASSWORD:-}
       BUSINESSFLOW_DOCUMENT_MAIL_REQUIRE_STARTTLS: ${DOCUMENT_MAIL_REQUIRE_STARTTLS:-true}
+    volumes:
+      - document_mail_history:/var/lib/businessflow
     ports:
       - "127.0.0.1:8090:8090"
     depends_on:
@@ -395,3 +398,4 @@ services:
 volumes:
   mysql_data:
   rabbitmq_data:
+  document_mail_history:

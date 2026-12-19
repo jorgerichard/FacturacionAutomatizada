@@ -29,3 +29,12 @@ export async function confirmDocumentMail(fetchWithAuth, previewId) {
   }
   return result;
 }
+
+export async function readDocumentMailHistory(fetchWithAuth, kind, id) {
+  const response = await fetchWithAuth(
+    `/api/document-emails/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/history`,
+  );
+  const result = await readResult(response);
+  if (!Array.isArray(result)) throw new Error('No se pudo consultar el historial de correo.');
+  return result;
+}

@@ -1245,7 +1245,7 @@ function App() {
                                     {invoice.paymentStatus === 'Pagada' ? 'Marcar pendiente' : 'Marcar pagada'}
                                   </button>
                                   {renderPdfButton('factura', invoice.id)}
-                                  {isAdmin && documentMailAvailable && <DocumentMailButton fetchWithAuth={fetchWithAuth} kind="factura" id={invoice.id} />}
+                                  {isAdmin && <DocumentMailButton canSend={documentMailAvailable} fetchWithAuth={fetchWithAuth} kind="factura" id={invoice.id} />}
                                 </div>
                               </td>
                             </tr>
@@ -1395,7 +1395,7 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                                 {renderPdfButton('boleta', receipt.id)}
-                                {isAdmin && documentMailAvailable && <DocumentMailButton fetchWithAuth={fetchWithAuth} kind="boleta" id={receipt.id} />}
+                                {isAdmin && <DocumentMailButton canSend={documentMailAvailable} fetchWithAuth={fetchWithAuth} kind="boleta" id={receipt.id} />}
                               </div>
                             </td>
                           </tr>

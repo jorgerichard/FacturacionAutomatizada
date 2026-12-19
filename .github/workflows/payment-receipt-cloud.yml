@@ -345,7 +345,12 @@ jobs:
           assert code == 404, "Default configuration allowed an email confirmation"
           code, _, content = request(f"/invoices/{invoice_id}/pdf", token=token)
           assert code == 200 and content.startswith(b"%PDF-"), "Disabling email must not disable downloads"
-          print("Verified default-off in Compose: administrator cannot send; PDF download still works")
+          code, headers, content = request(f"/document-emails/factura/{invoice_id}/history", token=token)
+          assert code == 200 and headers.get("Cache-Control") == "no-store"
+          history = json.loads(content)
+          assert any(item["state"] == "SMTP_ACCEPTED" for item in history), "History disappeared after restart"
+          assert all("recipient" not in item for item in history)
+          print("Verified default-off in Compose: PDF and private email history survive BFF restart")
           PY
 
       - name: Show container diagnostics on failure
