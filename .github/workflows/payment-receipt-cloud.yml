@@ -10,6 +10,7 @@ on:
       - 'docker-compose*.yml'
       - 'frontend/package*.json'
       - 'frontend/e2e/**'
+      - 'scripts/ci-businessflow-load.mjs'
 
 permissions:
   contents: read
@@ -352,6 +353,20 @@ jobs:
           assert all("recipient" not in item for item in history)
           print("Verified default-off in Compose: PDF and private email history survive BFF restart")
           PY
+
+      - name: Measure 100 and 500 concurrent read-only requests
+        env:
+          BUSINESSFLOW_LOAD_REPORT: ${{ runner.temp }}/businessflow-load
+        run: node scripts/ci-businessflow-load.mjs
+
+      - name: Publish concurrency results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: businessflow-concurrency
+          path: ${{ runner.temp }}/businessflow-load
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Show container diagnostics on failure
         if: failure()
