@@ -88,6 +88,13 @@ jobs:
           docker compose config --quiet
           docker compose --parallel 2 up -d --build smtp-sink
 
+      - name: Install PDF comparison tools
+        run: |
+          if ! command -v pdftoppm >/dev/null || ! command -v pdftotext >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq poppler-utils
+          fi
+
       - name: Verify payment, unique receipt, PDF downloads and received attachments
         run: |
           python3 - <<'PY'
@@ -96,6 +103,9 @@ jobs:
           import email.policy
           import json
           import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
           import time
           import urllib.error
           import urllib.request
@@ -201,7 +211,25 @@ jobs:
               assert [addr.addr_spec for addr in msg["To"].addresses] == [MAILBOX]
               parts = list(msg.iter_attachments())
               assert len(parts) == 1 and parts[0].get_content_type() == "application/pdf"
-              assert parts[0].get_payload(decode=True) == pdfs.pop(parts[0].get_filename())
+              filename = parts[0].get_filename()
+              attached = parts[0].get_payload(decode=True)
+              downloaded = pdfs.pop(filename)
+              assert attached.startswith(b"%PDF-"), f"{filename}: invalid PDF attachment"
+              # Each endpoint generates a separate PDF; PDFBox can assign a new
+              # document ID. Compare all rendered pages and extracted text.
+              with tempfile.TemporaryDirectory() as folder:
+                  root = Path(folder)
+                  def fingerprint(label, data):
+                      path = root / f"{label}.pdf"
+                      path.write_bytes(data)
+                      text = subprocess.check_output(["pdftotext", "-layout", str(path), "-"])
+                      subprocess.run(["pdftoppm", "-r", "100", str(path), str(root / label)], check=True)
+                      pages = [p.read_bytes() for p in sorted(root.glob(f"{label}-*.ppm"))]
+                      assert pages, f"{filename}: no pages rendered"
+                      return text, pages
+                  assert fingerprint("download", downloaded) == fingerprint("mail", attached), (
+                      f"{filename}: rendered pages or text differ from download")
+              print(f"Verified {filename}: same text and rendered pages (identical bytes: {attached == downloaded})", flush=True)
           assert not pdfs
           assert len(matching_receipts()) == 1, "A duplicate receipt appeared later"
           print("Verified: both PDF downloads match both attachments in the test inbox", flush=True)
