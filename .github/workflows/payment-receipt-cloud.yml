@@ -289,6 +289,65 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Verify email is disabled when the opt-in is absent
+        run: |
+          docker compose stop smtp-sink
+          docker compose rm -f smtp-sink
+          env -u DOCUMENT_MAIL_ENABLED docker compose up -d --no-deps --force-recreate bff-service
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          api = "http://127.0.0.1:8090/api"
+
+          def request(path, data=None, token=None):
+              headers = {}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              if token is not None:
+                  headers["Authorization"] = "Bearer " + token
+              body = json.dumps(data).encode() if data is not None else None
+              req = urllib.request.Request(api + path, data=body, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=8) as res:
+                      return res.status, res.headers, res.read()
+              except urllib.error.HTTPError as err:
+                  return err.code, err.headers, err.read()
+
+          deadline = time.monotonic() + 90
+          while time.monotonic() < deadline:
+              try:
+                  code, _, content = request("/document-emails/availability")
+                  if code == 200:
+                      break
+              except OSError:
+                  pass
+              time.sleep(2)
+          else:
+              raise AssertionError("BFF did not start with the default email configuration")
+
+          assert json.loads(content) == {"enabled": False}
+          code, _, content = request("/auth/login", {
+              "username": os.environ["BUSINESSFLOW_SEED_ADMIN_USERNAME"],
+              "password": os.environ["BUSINESSFLOW_SEED_ADMIN_PASSWORD"],
+          })
+          assert code == 200
+          token = json.loads(content)["token"]
+          code, _, content = request("/invoices", token=token)
+          assert code == 200
+          invoice_id = json.loads(content)[0]["id"]
+          code, _, _ = request(f"/document-emails/factura/{invoice_id}/preview", {}, token)
+          assert code == 404, "Default configuration allowed an email preview"
+          code, _, _ = request("/document-emails/send", {"previewId": "00000000-0000-0000-0000-000000000000"}, token)
+          assert code == 404, "Default configuration allowed an email confirmation"
+          code, _, content = request(f"/invoices/{invoice_id}/pdf", token=token)
+          assert code == 200 and content.startswith(b"%PDF-"), "Disabling email must not disable downloads"
+          print("Verified default-off in Compose: administrator cannot send; PDF download still works")
+          PY
+
       - name: Show container diagnostics on failure
         if: failure()
         run: |

@@ -153,6 +153,41 @@ try {
   await sendDocument(page, exactReceiptRow, receiptFile, 'boleta', 1);
   const matched = (await api('/receipts', { token })).filter(receipt => String(receipt.invoiceId) === String(invoice.id));
   assert.equal(matched.length, 1);
+
+  // Standard operators keep read access but cannot send a document.
+  const operator = process.env.BUSINESSFLOW_SEED_USER_USERNAME;
+  const operatorPassword = process.env.BUSINESSFLOW_SEED_USER_PASSWORD;
+  assert.match(operator ?? '', /@example\.test$/);
+  const operatorPage = await browser.newPage();
+  operatorPage.setDefaultTimeout(30_000);
+  await operatorPage.goto(base);
+  await operatorPage.getByPlaceholder('tu@empresa.cl', { exact: true }).fill(operator);
+  await operatorPage.locator('input[type=password]').fill(operatorPassword);
+  await operatorPage.getByRole('button', { name: 'Entrar al panel' }).click();
+  await operatorPage.getByText('Rol: Usuario', { exact: true }).waitFor();
+  await operatorPage.getByRole('navigation').getByRole('button', { name: /Facturas/ }).click();
+  const operatorInvoice = operatorPage.getByRole('row').filter({
+    has: operatorPage.getByRole('cell', { name: invoice.number, exact: true }),
+  });
+  assert.equal(await downloadPdf(operatorPage, operatorInvoice, 'factura'), invoiceFile);
+  assert.equal(await operatorInvoice.getByRole('button', { name: 'Enviar por correo', exact: true }).count(), 0);
+  const { token: operatorToken } = await api('/auth/login', {
+    method: 'POST', data: { username: operator, password: operatorPassword },
+  });
+  const previewPath = '/document-emails/factura/' + invoice.id + '/preview';
+  const draft = await api(previewPath, { method: 'POST', token });
+  assert.equal(draft.recipient, mailbox);
+  const attempt = (path, authorization, body) => fetch('http://127.0.0.1:8090/api' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: 'Bearer ' + authorization } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  assert.equal((await attempt(previewPath, undefined)).status, 401);
+  assert.equal((await attempt(previewPath, operatorToken)).status, 403);
+  assert.equal((await attempt('/document-emails/send', operatorToken, { previewId: draft.previewId })).status, 403);
+  assert.equal((await captured()).length, 2, 'A denied request must not create a message');
+  console.log('Verified: operator downloads PDF, has no send button and cannot preview or confirm email');
 } finally {
   if (browser) await browser.close();
   vite.kill();

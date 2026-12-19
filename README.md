@@ -141,3 +141,15 @@ El workflow **BusinessFlow payment and documents** comprueba la migración en
 MySQL nuevo sin forzar `ddl-auto=update`. También prueba la adopción de una tabla
 existente (H2 en modo MySQL), compila el frontend y verifica factura, boleta
 interna, descargas y adjuntos en un buzón local sin entrega externa.
+
+### Antes de activar el correo manual en un ambiente real
+
+- Mantén `DOCUMENT_MAIL_ENABLED=false` hasta definir el proveedor, el remitente,
+  el monitoreo y quién puede aprobar envíos. En operación, usa STARTTLS y
+  secretos del ambiente, nunca credenciales versionadas.
+- Solo administradores pueden solicitar la vista previa y confirmar el envío.
+  La descarga de PDF permanece disponible para usuarios autorizados aunque el
+  correo se desactive.
+- Una confirmación no se reutiliza. Si el proveedor no confirma el resultado,
+  revisa primero el registro SMTP o el buzón de destino antes de abrir una
+  confirmación nueva. “SMTP aceptó” no acredita la entrega al destinatario.
