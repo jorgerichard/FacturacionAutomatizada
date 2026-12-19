@@ -1,0 +1,219 @@
+name: BusinessFlow payment and documents
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/payment-receipt-cloud.yml
+      - '**/src/**'
+      - '**/pom.xml'
+      - '**/Dockerfile'
+      - 'docker-compose*.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: businessflow-payment-receipt
+  cancel-in-progress: true
+
+jobs:
+  payment-documents:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: businessflow-documents-ci
+      COMPOSE_FILE: docker-compose.yml:/tmp/businessflow-documents-ci.yml
+      DB_PASSWORD: ci-only-database-password
+      MYSQL_ROOT_PASSWORD: ci-only-root-password
+      RABBITMQ_PASSWORD: ci-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
+      JWT_SECRET: ci-only-fixture-key-not-for-production-2026
+      ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: ci-user
+      BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      DOCUMENT_MAIL_ENABLED: 'true'
+      DOCUMENT_MAIL_HOST: 127.0.0.1
+      DOCUMENT_MAIL_PORT: '1025'
+      DOCUMENT_MAIL_FROM: businessflow-ci@example.test
+      DOCUMENT_MAIL_USERNAME: ''
+      DOCUMENT_MAIL_PASSWORD: ''
+      DOCUMENT_MAIL_REQUIRE_STARTTLS: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            services/bff-service/pom.xml
+
+      - name: Build the jars required by Docker Compose
+        run: |
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml package
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -DskipTests package
+
+      - name: Start isolated integration environment
+        run: |
+          cat > /tmp/businessflow-documents-ci.yml <<'COMPOSE'
+          services:
+            auth-service:
+              depends_on:
+                mysql-init:
+                  condition: service_completed_successfully
+            bff-service:
+              ports:
+                - "127.0.0.1:8025:8025"
+            smtp-sink:
+              image: axllent/mailpit:v1.35.1
+              network_mode: "service:bff-service"
+              depends_on:
+                bff-service:
+                  condition: service_started
+          COMPOSE
+          docker compose config --quiet
+          docker compose --parallel 2 up -d --build smtp-sink
+
+      - name: Verify payment, unique receipt, PDF downloads and received attachments
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import email
+          import email.policy
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          BFF = "http://127.0.0.1:8090/api"
+          SMTP_INBOX = "http://127.0.0.1:8025/api/v1"
+          MAILBOX = "customer-ci@example.test"
+
+          def request(path, *, method="GET", data=None, token=None, base=BFF):
+              headers = {"Content-Type": "application/json"} if data is not None else {}
+              if token is not None:
+                  headers["Authorization"] = f"Bearer {token}"
+              payload = json.dumps(data).encode() if data is not None else None
+              req = urllib.request.Request(base + path, payload, headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=12) as res:
+                      return res.headers, res.read()
+              except urllib.error.HTTPError as error:
+                  raise RuntimeError(f"{method} {path}: HTTP {error.code}") from None
+
+          def api(path, **kwargs):
+              return json.loads(request(path, **kwargs)[1])
+
+          def wait_for(description, check, seconds=180):
+              deadline = time.monotonic() + seconds
+              last_error = "condition not met"
+              while time.monotonic() < deadline:
+                  try:
+                      value = check()
+                      if value:
+                          return value
+                  except (RuntimeError, urllib.error.URLError, TimeoutError) as error:
+                      last_error = str(error)
+                  time.sleep(2)
+              raise AssertionError(f"{description}: {last_error}")
+
+          def messages():
+              return api("/messages", base=SMTP_INBOX)["messages"]
+
+          token = wait_for("BFF login", lambda: api("/auth/login", method="POST", data={
+              "username": os.environ["BUSINESSFLOW_SEED_ADMIN_USERNAME"],
+              "password": os.environ["BUSINESSFLOW_SEED_ADMIN_PASSWORD"],
+          })["token"])
+          wait_for("Routing via gateway to customer", lambda: api("/customers", token=token) is not None)
+          wait_for("Routing via gateway to billing", lambda: api("/invoices", token=token) is not None)
+          wait_for("Routing via gateway to receipts", lambda: api("/receipts", token=token) is not None)
+          wait_for("SMTP inbox", lambda: messages() == [])
+          assert api("/document-emails/availability", token=token)["enabled"] is True
+          print("Ready: BFF, authenticated gateway routes and isolated inbox", flush=True)
+
+          customer = api("/customers", method="POST", token=token, data={
+              "name": "Cliente de prueba CI", "rut": "1-9", "email": MAILBOX,
+          })
+          invoice = api("/invoices", method="POST", token=token, data={
+              "customerId": customer["id"], "total": 12500,
+          })
+          invoice_id = invoice["id"]
+          assert invoice["paymentStatus"] == "Pendiente"
+
+          def matching_receipts():
+              return [r for r in api("/receipts", token=token) if str(r["invoiceId"]) == str(invoice_id)]
+
+          for _ in range(4):
+              assert matching_receipts() == [], "A pending invoice generated a receipt"
+              time.sleep(2)
+          assert messages() == [], "An automatic email was delivered while payment was pending"
+
+          def mark_paid(_):
+              api(f"/invoices/{invoice_id}/payment-status", method="PUT", token=token,
+                  data={"paymentStatus": "Pagada"})
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              list(pool.map(mark_paid, range(3)))
+          assert api(f"/invoices/{invoice_id}", token=token)["paymentStatus"] == "Pagada"
+          receipts = wait_for("Receipt from payment event", matching_receipts, seconds=90)
+          assert len(receipts) == 1, "Payment generated duplicate receipts"
+          receipt_id = receipts[0]["id"]
+          print("Verified: one internal receipt after repeated payment updates", flush=True)
+
+          pdfs = {}
+          for kind, route, identifier in [
+              ("factura", "invoices", invoice_id), ("boleta", "receipts", receipt_id),
+          ]:
+              headers, body = request(f"/{route}/{identifier}/pdf", token=token)
+              filename = headers.get_filename()
+              assert filename and filename.endswith(".pdf")
+              assert headers.get_content_type() == "application/pdf" and body.startswith(b"%PDF-")
+              pdfs[filename] = body
+              preview = api(f"/document-emails/{kind}/{identifier}/preview", method="POST", token=token)
+              assert preview["recipient"] == MAILBOX
+              assert len(messages()) == len(pdfs) - 1, "Preview sent an email without confirmation"
+              result = api("/document-emails/send", method="POST", token=token,
+                           data={"previewId": preview["previewId"]})
+              assert result["status"] == "SMTP_ACCEPTED"
+              wait_for("Email captured", lambda: len(messages()) >= len(pdfs), seconds=30)
+
+          captured = messages()
+          assert len(captured) == 2, "Expected exactly one email per confirmed send"
+          assert len(pdfs) == 2, "Downloads did not have distinct filenames"
+          for entry in captured:
+              _, raw = request(f'/message/{entry["ID"]}/raw', base=SMTP_INBOX)
+              msg = email.message_from_bytes(raw, policy=email.policy.default)
+              assert [addr.addr_spec for addr in msg["To"].addresses] == [MAILBOX]
+              parts = list(msg.iter_attachments())
+              assert len(parts) == 1 and parts[0].get_content_type() == "application/pdf"
+              assert parts[0].get_payload(decode=True) == pdfs.pop(parts[0].get_filename())
+          assert not pdfs
+          assert len(matching_receipts()) == 1, "A duplicate receipt appeared later"
+          print("Verified: both PDF downloads match both attachments in the test inbox", flush=True)
+          PY
+
+      - name: Show container diagnostics on failure
+        if: failure()
+        run: |
+          if test -f /tmp/businessflow-documents-ci.yml; then
+            docker compose ps -a
+            docker compose logs --no-color --tail 80 mysql-init auth-service gateway-service customer-service billing-service receipt-service bff-service smtp-sink
+          fi
+
+      - name: Remove the temporary containers
+        if: always()
+        run: |
+          if test -f /tmp/businessflow-documents-ci.yml; then
+            docker compose down --volumes
+          fi
