@@ -8,6 +8,7 @@ on:
       - '**/pom.xml'
       - '**/Dockerfile'
       - 'docker-compose*.yml'
+      - 'frontend/package*.json'
 
 permissions:
   contents: read
@@ -56,7 +57,24 @@ jobs:
           cache: maven
           cache-dependency-path: |
             backend/pom.xml
+            services/customer-service/pom.xml
             services/bff-service/pom.xml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Test customer schema adoption
+        run: mvn --batch-mode --no-transfer-progress -f services/customer-service/pom.xml test
+
+      - name: Test and build the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          node --test
+          npm run build
 
       - name: Build the jars required by Docker Compose
         run: |
@@ -71,10 +89,6 @@ jobs:
               depends_on:
                 mysql-init:
                   condition: service_completed_successfully
-            customer-service:
-              environment:
-                # Test database only. Base Compose remains in validate mode.
-                SPRING_JPA_HIBERNATE_DDL_AUTO: update
             bff-service:
               ports:
                 - "127.0.0.1:8025:8025"
@@ -86,7 +100,26 @@ jobs:
                   condition: service_started
           COMPOSE
           docker compose config --quiet
+          docker compose config --format json | python3 -c '
+          import json, sys
+          config = json.load(sys.stdin)
+          assert config["services"]["customer-service"]["environment"]["SPRING_JPA_HIBERNATE_DDL_AUTO"] == "validate"
+          '
           docker compose --parallel 2 up -d --build smtp-sink
+
+      - name: Verify the Customer migration applied on fresh MySQL
+        run: |
+          for attempt in $(seq 1 60); do
+            migration=$(docker compose exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -h 127.0.0.1 -uroot -sN customer_db \
+              -e "SELECT COUNT(*) FROM flyway_schema_history WHERE version='1' AND success=1" 2>/dev/null || true)
+            if [ "$migration" = 1 ]; then
+              echo "Flyway V1 applied successfully on clean MySQL"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Flyway V1 did not apply on clean MySQL" >&2
+          exit 1
 
       - name: Install PDF comparison tools
         run: |

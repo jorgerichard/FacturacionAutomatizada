@@ -128,3 +128,16 @@ Desde la raíz: `mvn -f services/bff-service/pom.xml test`. Con registros fictic
 los permisos, el cambio de destinatario y la confirmación de un solo uso. Las pruebas de correo usan
 un buzón SMTP que solo escucha en `127.0.0.1`; no usan credenciales ni se conectan a un proveedor externo.
 En `frontend/`, ejecutar `node --test` y `npm run build`.
+
+### Arranque desde una base nueva: módulo Clientes
+
+Al iniciar, Flyway crea `customers` en `customer_db` con la migración V1.
+Hibernate queda en `validate`: el arranque falla si el esquema no es compatible.
+En una base previa sin historial de Flyway, se registra la versión base 0; la V1
+usa `CREATE TABLE IF NOT EXISTS` y no borra ni transforma clientes existentes.
+Antes de actualizar un ambiente compartido, respalda la base y verifica el esquema.
+
+El workflow **BusinessFlow payment and documents** comprueba la migración en
+MySQL nuevo sin forzar `ddl-auto=update`. También prueba la adopción de una tabla
+existente (H2 en modo MySQL), compila el frontend y verifica factura, boleta
+interna, descargas y adjuntos en un buzón local sin entrega externa.
