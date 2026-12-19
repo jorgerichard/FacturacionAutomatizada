@@ -123,13 +123,13 @@ jobs:
                       value = check()
                       if value:
                           return value
-                  except (RuntimeError, urllib.error.URLError, TimeoutError) as error:
+                  except (RuntimeError, OSError) as error:
                       last_error = str(error)
                   time.sleep(2)
               raise AssertionError(f"{description}: {last_error}")
 
           def messages():
-              return api("/messages", base=SMTP_INBOX)["messages"]
+              return api("/messages", base=SMTP_INBOX)["messages"] or []
 
           token = wait_for("BFF login", lambda: api("/auth/login", method="POST", data={
               "username": os.environ["BUSINESSFLOW_SEED_ADMIN_USERNAME"],
