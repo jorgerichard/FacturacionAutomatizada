@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -11,6 +11,132 @@ const base = 'http://127.0.0.1:3000';
 const mailbox = 'browser-ci@example.test';
 const screenshots = process.env.BUSINESSFLOW_UI_EVIDENCE;
 const { BUSINESSFLOW_SEED_ADMIN_USERNAME: username, BUSINESSFLOW_SEED_ADMIN_PASSWORD: password } = process.env;
+
+
+const smokeFixtures = {
+  customer: 'Cliente QA navegación',
+  updatedCustomer: 'Cliente QA editado',
+  rut: '3-5',
+  email: 'qa-navigation@example.test',
+  product: 'Producto QA navegación',
+  sku: 'BF-QA-NAV-PROD',
+  stockName: 'Inventario QA navegación',
+  stockSku: 'BF-QA-NAV-STOCK',
+  salesCustomer: 'Cliente orden QA',
+};
+
+function prepareNavigationData() {
+  // The product endpoint has no create route. Seed only the disposable CI database.
+  assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Navigation seed runs only in GitHub Actions');
+  assert.equal(process.env.COMPOSE_PROJECT_NAME, 'businessflow-documents-ci',
+    'Navigation seed requires the isolated CI Compose project');
+  assert.ok(process.env.MYSQL_ROOT_PASSWORD, 'Missing isolated MySQL fixture password');
+  const fixture = spawnSync('docker', ['compose', 'exec', '-T', '-e', 'MYSQL_PWD', 'mysql',
+    'mysql', '--default-character-set=utf8mb4', '-h', '127.0.0.1', '-uroot', 'businessflow'], {
+    cwd: new URL('../../', import.meta.url),
+    env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
+    input: "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA navegación', 'BF-QA-NAV-PROD', 1200);\n"
+      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200);\n",
+    encoding: 'utf8',
+    timeout: 15_000,
+  });
+  assert.ifError(fixture.error);
+  assert.equal(fixture.status, 0, 'Could not seed product and inventory in isolated MySQL');
+}
+
+
+function rowWith(page, text) {
+  return page.getByRole('row').filter({ has: page.getByRole('cell', { name: text, exact: true }) });
+}
+
+async function runNavigationSmoke(page, nav, token) {
+  const f = smokeFixtures;
+  const open = (name) => nav.getByRole('button', { name: new RegExp(name) }).click();
+  await open('Resumen');
+  await page.getByRole('heading', { name: 'Resumen', exact: true }).waitFor();
+  const summary = await api('/dashboard', { token });
+  const productsCard = page.locator('article').filter({ has: page.getByText('Productos en catálogo', { exact: true }) });
+  await productsCard.getByText(String(summary.productsCount), { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Clientes recientes' }).waitFor();
+  await page.getByRole('heading', { name: 'Últimas facturas' }).waitFor();
+  console.log('QA_NAV PASS Resumen: rendered dashboard card matches the live API');
+
+  await open('Clientes');
+  await page.getByRole('heading', { name: 'Listado de clientes' }).waitFor();
+  const form = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Agregar cliente' }) });
+  await form.getByPlaceholder('Nombre', { exact: true }).fill(f.customer);
+  await form.getByPlaceholder('RUT', { exact: true }).fill(f.rut);
+  await form.getByPlaceholder('Correo', { exact: true }).fill(f.email);
+  const [createdResponse] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/customers') && r.request().method() === 'POST'),
+    form.getByRole('button', { name: 'Guardar cliente' }).click(),
+  ]);
+  assert.equal(createdResponse.status(), 201, 'Customer creation failed through BFF');
+  const created = await createdResponse.json();
+  const search = page.getByPlaceholder('Buscar por nombre o RUT');
+  await search.fill(f.rut);
+  const original = rowWith(page, f.customer);
+  await original.waitFor();
+  await original.getByRole('cell', { name: f.email, exact: true }).waitFor();
+  await original.getByRole('button', { name: 'Editar' }).click();
+  const inline = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Cancelar', exact: true }) });
+  await inline.getByPlaceholder('Nombre', { exact: true }).fill(f.updatedCustomer);
+  const [updatedResponse] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/customers/' + created.id) && r.request().method() === 'PUT'),
+    inline.getByRole('button', { name: 'Guardar', exact: true }).click(),
+  ]);
+  assert.ok(updatedResponse.ok(), 'Customer update failed through BFF');
+  await rowWith(page, f.updatedCustomer).waitFor();
+  const persisted = (await api('/customers', { token })).find(row => row.id === created.id);
+  assert.deepEqual([persisted?.name, persisted?.rut, persisted?.email], [f.updatedCustomer, f.rut, f.email]);
+  console.log('QA_NAV PASS Clientes: UI create, search, update and backend readback');
+
+  await open('Productos');
+  await page.getByRole('heading', { name: 'Catálogo de productos' }).waitFor();
+  const productSearch = page.getByPlaceholder('Buscar por nombre, SKU o categoría');
+  await productSearch.fill(f.sku);
+  await rowWith(page, f.sku).getByRole('cell', { name: f.product, exact: true }).waitFor();
+  await productSearch.fill('not-a-product-fixture');
+  await rowWith(page, f.sku).waitFor({ state: 'hidden' });
+  assert.ok((await api('/products', { token })).some(p => p.sku === f.sku && p.name === f.product));
+  console.log('QA_NAV PASS Productos: backend data renders and SKU search filters rows');
+
+  await open('Inventario');
+  await page.getByRole('heading', { name: 'Inventario', exact: true, level: 2 }).waitFor();
+  await page.getByPlaceholder('Buscar por producto o SKU').fill(f.stockSku);
+  const item = rowWith(page, f.stockSku);
+  await item.getByRole('cell', { name: f.stockName, exact: true }).waitFor();
+  await item.getByRole('cell', { name: '7', exact: true }).waitFor();
+  assert.ok((await api('/inventory', { token })).some(stock => stock.sku === f.stockSku && stock.stock === 7));
+  console.log('QA_NAV PASS Inventario: backend stock renders and SKU search filters rows');
+
+  await open('Ventas');
+  await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
+  await page.getByRole('button', { name: 'Crear nueva orden' }).click();
+  await page.getByPlaceholder('Cliente', { exact: true }).fill(f.salesCustomer);
+  await page.getByPlaceholder('Producto', { exact: true }).fill(f.product);
+  await page.getByPlaceholder('Cantidad', { exact: true }).fill('2');
+  await page.getByRole('button', { name: 'Registrar orden' }).click();
+  await page.getByPlaceholder('Buscar por cliente, pedido o producto').fill(f.salesCustomer);
+  await rowWith(page, f.salesCustomer).getByRole('cell', { name: 'Borrador', exact: true }).waitFor();
+  await page.getByRole('combobox').selectOption('Entregada');
+  await rowWith(page, f.salesCustomer).waitFor({ state: 'hidden' });
+  console.log('QA_NAV PASS Ventas: UI-only draft order and status filter; persistence not covered');
+}
+
+async function assertCollections(page, nav, invoice, paid) {
+  await nav.getByRole('button', { name: /Cobranzas/ }).click();
+  await page.getByRole('heading', { name: 'Gestión de cobros' }).waitFor();
+  await page.getByPlaceholder('Buscar por cliente o factura').fill(invoice.number);
+  const outstanding = rowWith(page, invoice.number);
+  if (paid) {
+    await outstanding.waitFor({ state: 'hidden' });
+    console.log('QA_NAV PASS Cobranzas: paid invoice is removed from pending collections');
+  } else {
+    await outstanding.getByRole('cell', { name: 'Pendiente', exact: true }).waitFor();
+    console.log('QA_NAV PASS Cobranzas: newly issued pending invoice appears in collections');
+  }
+}
 
 async function retry(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -93,6 +219,8 @@ let browser;
 try {
   await retry(async () => (await fetch(base, { signal: AbortSignal.timeout(4000) })).ok, 'Frontend did not start');
   const { token } = await api('/auth/login', { method: 'POST', data: { username, password } });
+  const navigationSmoke = process.env.GITHUB_ACTIONS === 'true';
+  if (navigationSmoke) prepareNavigationData();
   const customer = await api('/customers', { method: 'POST', token,
     data: { name: 'Cliente de prueba navegador', rut: '2-7', email: mailbox } });
   if (screenshots) await mkdir(screenshots, { recursive: true });
@@ -105,6 +233,7 @@ try {
   await page.getByRole('button', { name: 'Entrar al panel' }).click();
   await page.getByRole('button', { name: 'Cerrar sesión' }).waitFor();
   const nav = page.getByRole('navigation');
+  if (navigationSmoke) await runNavigationSmoke(page, nav, token);
   await nav.getByRole('button', { name: /Facturas/ }).click();
   const invoiceForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Emitir factura' }) });
   await invoiceForm.locator('select').selectOption(String(customer.id));
@@ -116,10 +245,15 @@ try {
   assert.ok(createResponse.ok(), 'Could not issue invoice from the browser');
   const invoice = await createResponse.json();
   assert.equal(invoice.paymentStatus, 'Pendiente');
+  if (navigationSmoke) {
+    await assertCollections(page, nav, invoice, false);
+    await nav.getByRole('button', { name: /Facturas/ }).click();
+  }
   const invoiceRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: invoice.number, exact: true }) });
   await invoiceRow.getByRole('button', { name: 'Marcar pagada', exact: true }).click();
   await invoiceRow.getByRole('cell', { name: 'Pagada', exact: true }).waitFor();
   await saveEvidence(page, 'factura-pagada.png');
+  if (navigationSmoke) await assertCollections(page, nav, invoice, true);
   assert.equal((await captured()).length, 0, 'Paying the invoice sent an automatic message');
 
   // Do not reload or open a second tab: the receipt must appear in the running app.
