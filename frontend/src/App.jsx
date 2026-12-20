@@ -84,7 +84,6 @@ function App() {
     return () => controller.abort();
   }, [token, isAdmin]);
 
-  const pendingInvoices = invoices.filter((invoice) => invoice.paymentStatus !== 'Pagada').length;
   const recentCustomers = customers.slice(0, 3);
   const recentProducts = products.slice(0, 3);
   const recentInvoices = invoices.slice(0, 3);
@@ -138,27 +137,28 @@ function App() {
   const summaryCards = [
     {
       label: 'Clientes activos',
-      value: dashboard?.customersCount ?? customers.length,
+      value: dashboard?.customersCount ?? 'No disponible',
       tone: '#2563eb',
       subtitle: 'Base operativa actual',
     },
     {
       label: 'Productos en catálogo',
-      value: dashboard?.productsCount ?? products.length,
+      value: dashboard?.productsCount ?? 'No disponible',
       tone: '#0f766e',
       subtitle: 'Disponibles para venta',
     },
     {
       label: 'Facturas pendientes',
-      value: dashboard?.pendingInvoicesCount ?? pendingInvoices,
+      value: dashboard?.pendingInvoicesCount ?? 'No disponible',
       tone: '#d97706',
       subtitle: 'Requieren seguimiento',
     },
     {
       label: 'Venta mensual',
-      value: `$${(dashboard?.monthlySales ?? 0).toLocaleString('es-CL')}`,
+      value: typeof dashboard?.monthlySales === 'number'
+        ? `${dashboard.monthlySales.toLocaleString('es-CL')}` : 'No disponible',
       tone: '#7c3aed',
-      subtitle: 'Indicador de desempeño',
+      subtitle: dashboard?.monthlySales == null ? 'Indicador mensual aún no definido' : 'Indicador de desempeño',
     },
   ];
 
@@ -275,12 +275,6 @@ function App() {
         setReceipts(data);
       }
 
-      const dashboardResponse = await fetchWithAuth('/api/dashboard');
-      if (dashboardResponse?.ok) {
-        const data = await dashboardResponse.json();
-        setDashboard(data);
-      }
-
       const revision = inventoryRevision.current;
       const inventoryResponse = await fetchWithAuth('/api/inventory');
       if (inventoryResponse?.ok) {
@@ -312,6 +306,17 @@ function App() {
       refreshData();
     }
   }, [token]);
+
+  useEffect(() => {
+    if (!token || activeView !== 'overview') return;
+    let current = true;
+    setDashboard(null);
+    fetchWithAuth('/api/dashboard')
+      .then((response) => response.ok ? response.json() : {})
+      .then((data) => { if (current) setDashboard(data ?? {}); })
+      .catch(() => { if (current) setDashboard({}); });
+    return () => { current = false; };
+  }, [token, activeView]);
 
   useEffect(() => {
     if (!token || activeView !== 'receipts') return;

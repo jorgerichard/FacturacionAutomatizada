@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -27,6 +28,8 @@ def request(path, method="GET", body=None, token=None, expected=200):
                 raise AssertionError(f"{method} {path}: expected HTTP {expected}, got {response.status}")
             return json.load(response)
     except urllib.error.HTTPError as error:
+        if error.code == expected:
+            return None
         raise AssertionError(f"{method} {path}: HTTP {error.code}") from None
 
 
@@ -42,18 +45,21 @@ def until_ready(label, action, limit_seconds=120):
 
 def snapshot(stage, token):
     customers = request("/customers", token=token)
+    products = request("/products", token=token)
     invoices = request("/invoices", token=token)
     dashboard = request("/dashboard", token=token)
     reported = {
         "customers": dashboard["customersCount"],
+        "catalogue": dashboard["productsCount"],
         "pending": dashboard["pendingInvoicesCount"],
-        "monthly_sales": str(dashboard["monthlySales"]),
+        "monthly_sales": dashboard["monthlySales"],
     }
     paid = [invoice for invoice in invoices if invoice["paymentStatus"] == "Pagada"]
     issued_total = sum((Decimal(str(invoice["total"])) for invoice in invoices), Decimal(0))
     paid_total = sum((Decimal(str(invoice["total"])) for invoice in paid), Decimal(0))
     operational = {
         "customers": len(customers),
+        "catalogue": len(products),
         "pending": sum(invoice["paymentStatus"] != "Pagada" for invoice in invoices),
         "issued_total": str(issued_total),
         "paid_total": str(paid_total),
@@ -61,7 +67,33 @@ def snapshot(stage, token):
     print("DASHBOARD_RECONCILIATION " + json.dumps({
         "stage": stage, "displayed": reported, "operational": operational,
     }, sort_keys=True), flush=True)
-    return customers, invoices, reported, operational
+    return customers, products, invoices, reported, operational
+
+
+def seed_product():
+    # The owning catalog has no product-create API; seed one item only in the guarded CI project.
+    env = {**os.environ, "MYSQL_PWD": os.environ["MYSQL_ROOT_PASSWORD"]}
+    subprocess.run(
+        ["docker", "compose", "exec", "-T", "-e", "MYSQL_PWD", "mysql", "mysql",
+         "-h", "127.0.0.1", "-uroot", "businessflow"],
+        env=env, input=("INSERT INTO product_entity (name, sku, price) "
+                        "VALUES ('Producto QA KPI', 'DASHBOARD-QA-1', 1250);"),
+        text=True, check=True, timeout=15,
+    )
+
+
+def check_billing_unavailable(token):
+    # This is the disposable workflow stack; no live or deployed service is stopped.
+    subprocess.run(["docker", "compose", "stop", "-t", "5", "billing-service"],
+                   check=True, timeout=35)
+    dashboard = request("/dashboard", token=token)
+    assert dashboard["customersCount"] == 1 and dashboard["productsCount"] == 1
+    assert dashboard["pendingInvoicesCount"] is None, "An unavailable billing count must not look like zero"
+    assert dashboard["monthlySales"] is None
+    print("DASHBOARD_RECONCILIATION_DEGRADED " + json.dumps({
+        "customers": dashboard["customersCount"], "catalogue": dashboard["productsCount"],
+        "pending": dashboard["pendingInvoicesCount"], "monthly_sales": dashboard["monthlySales"],
+    }, sort_keys=True), flush=True)
 
 
 def main():
@@ -77,51 +109,56 @@ def main():
         body={"username": username, "password": os.environ["BUSINESSFLOW_SEED_ADMIN_PASSWORD"]},
     ))
     token = login["token"]
-    for path in ("/customers", "/invoices", "/dashboard"):
+    for path in ("/customers", "/products", "/invoices", "/dashboard"):
         until_ready(path, lambda p=path: request(p, token=token))
+    assert request("/dashboard", expected=401) is None
+    assert request("/dashboard", token="invalid-test-token", expected=401) is None
     mail = until_ready("document mail opt-in status", lambda: request(
         "/document-emails/availability", token=token,
     ))
     assert mail["enabled"] is False, "External document mail must be disabled"
 
-    c0, i0, d0, m0 = snapshot("baseline", token)
-    assert c0 == [] and i0 == [], "Expected empty disposable Customer and Billing databases"
+    c0, products0, i0, d0, m0 = snapshot("baseline", token)
+    assert c0 == [] and products0 == [] and i0 == [], "Expected empty disposable databases"
+    assert [d0["customers"], d0["catalogue"], d0["pending"], d0["monthly_sales"]] == [0, 0, 0, None]
     customer = request("/customers", method="POST", expected=201, token=token, body={
         "name": "Cliente QA conciliacion", "rut": "4-3", "email": "dashboard-fixture@example.test",
     })
-    c1, i1, d1, m1 = snapshot("customer_created", token)
+    c1, _, i1, d1, m1 = snapshot("customer_created", token)
     assert [row["id"] for row in c1] == [customer["id"]] and i1 == []
+    seed_product()
+    _, products1, _, d_products, m_products = snapshot("catalogue_seeded", token)
+    assert [row["sku"] for row in products1] == ["DASHBOARD-QA-1"]
     invoice = request("/invoices", method="POST", expected=201, token=token, body={
         "customerId": customer["id"], "total": AMOUNT,
     })
-    _, i2, d2, m2 = snapshot("invoice_pending", token)
+    _, _, i2, d2, m2 = snapshot("invoice_pending", token)
     assert len(i2) == 1 and i2[0]["id"] == invoice["id"] and i2[0]["customerId"] == customer["id"]
     assert i2[0]["paymentStatus"] == "Pendiente" and m2["pending"] == 1
     assert Decimal(m2["issued_total"]) == AMOUNT and Decimal(m2["paid_total"]) == 0
 
     request(f"/invoices/{invoice['id']}/payment-status", method="PUT", token=token,
             body={"paymentStatus": "Pagada"})
-    _, i3, d3, m3 = snapshot("invoice_paid", token)
+    _, _, i3, d3, m3 = snapshot("invoice_paid", token)
     assert len(i3) == 1 and i3[0]["id"] == invoice["id"] and i3[0]["paymentStatus"] == "Pagada"
     assert m3["pending"] == 0 and Decimal(m3["paid_total"]) == AMOUNT
 
-    # Sales semantics are not defined by this check. In this isolated one-invoice same-run
-    # dataset, issued and paid totals coincide only at the final checkpoint.
+    # Unverified sales semantics cannot be substituted with either amount, even in this fixture.
     findings = {
-        "customer_count_after_create": d1["customers"] == m1["customers"],
-        "pending_count_after_invoice": d2["pending"] == m2["pending"],
-        "pending_count_after_payment": d3["pending"] == m3["pending"],
-        "sales_after_payment_matches_same_run_single_invoice": (
-            Decimal(d3["monthly_sales"]) == Decimal(m3["paid_total"])
+        "customer_count_after_create": d1["customers"] == m1["customers"] == 1,
+        "catalogue_count_from_owning_source": d_products["catalogue"] == m_products["catalogue"] == 1,
+        "pending_count_after_invoice": d2["pending"] == m2["pending"] == 1,
+        "pending_count_after_payment": d3["pending"] == m3["pending"] == 0,
+        "monthly_sales_explicitly_unavailable": all(
+            sample["monthly_sales"] is None for sample in (d0, d1, d_products, d2, d3)
         ),
     }
     result = "MATCHED" if all(findings.values()) else "MISMATCH"
     print("DASHBOARD_RECONCILIATION_RESULT " + json.dumps(
         {"status": result, "checks": findings}, sort_keys=True,
     ), flush=True)
-    if result == "MISMATCH":
-        print("::warning title=BusinessFlow dashboard::Operational and dashboard indicators did not reconcile")
-    # The job diagnoses the difference. A passing job is not an assertion that the metrics reconcile.
+    assert result == "MATCHED", "An authoritative dashboard KPI did not reconcile"
+    check_billing_unavailable(token)
 
 
 if __name__ == "__main__":

@@ -58,6 +58,9 @@ async function runNavigationSmoke(page, nav, token) {
   const summary = await api('/dashboard', { token });
   const productsCard = page.locator('article').filter({ has: page.getByText('Productos en catálogo', { exact: true }) });
   await productsCard.getByText(String(summary.productsCount), { exact: true }).waitFor();
+  const monthlyCard = page.locator('article').filter({ has: page.getByText('Venta mensual', { exact: true }) });
+  assert.equal(summary.monthlySales, null, 'An undefined monthly KPI must not be represented as zero');
+  await monthlyCard.getByText('No disponible', { exact: true }).waitFor();
   await page.getByRole('heading', { name: 'Clientes recientes' }).waitFor();
   await page.getByRole('heading', { name: 'Últimas facturas' }).waitFor();
   console.log('QA_NAV PASS Resumen: rendered dashboard card matches the live API');
@@ -91,6 +94,13 @@ async function runNavigationSmoke(page, nav, token) {
   const persisted = (await api('/customers', { token })).find(row => row.id === created.id);
   assert.deepEqual([persisted?.name, persisted?.rut, persisted?.email], [f.updatedCustomer, f.rut, f.email]);
   console.log('QA_NAV PASS Clientes: UI create, search, update and backend readback');
+
+  await open('Resumen');
+  assert.ok(Number.isInteger(summary.customersCount), 'The live customer counter was unavailable');
+  const customerCard = page.locator('article').filter({ has: page.getByText('Clientes activos', { exact: true }) });
+  await customerCard.getByText(String(summary.customersCount + 1), { exact: true }).waitFor();
+  await monthlyCard.getByText('No disponible', { exact: true }).waitFor();
+  console.log('QA_DASHBOARD PASS customer KPI refreshes after creation; unavailable monthly KPI is explicit');
 
   await open('Productos');
   await page.getByRole('heading', { name: 'Catálogo de productos' }).waitFor();

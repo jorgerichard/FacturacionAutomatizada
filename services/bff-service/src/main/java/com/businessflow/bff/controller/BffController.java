@@ -1,6 +1,9 @@
 package com.businessflow.bff.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -8,7 +11,10 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api")
@@ -114,16 +120,53 @@ public class BffController {
     }
 
     @GetMapping("/dashboard")
-    public Mono<ResponseEntity<Object>> dashboard(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        HttpHeaders headers = new HttpHeaders();
-        if (authorization != null && !authorization.isBlank()) {
-            headers.set(HttpHeaders.AUTHORIZATION, authorization);
+    public Mono<ResponseEntity<Object>> dashboard(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ") || authorization.substring(7).isBlank()) {
+            return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).<Object>build());
         }
-        return webClient.get()
-                .uri("http://gateway-service:8080/api/dashboard")
-                .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+        return Mono.zip(
+                dashboardMetric("/customers/count", "count", authorization),
+                dashboardMetric("/dashboard", "productsCount", authorization),
+                dashboardMetric("/invoices/pending-count", "count", authorization)
+        ).map(values -> {
+            var authStatus = List.of(values.getT1(), values.getT2(), values.getT3()).stream()
+                    .map(DashboardMetric::authStatus).filter(Objects::nonNull).findFirst();
+            if (authStatus.isPresent()) {
+                return ResponseEntity.status(authStatus.get()).<Object>build();
+            }
+            return ResponseEntity.ok((Object) new DashboardSummary(
+                    values.getT1().count(), values.getT2().count(), values.getT3().count(), null));
+        });
     }
+
+    private Mono<DashboardMetric> dashboardMetric(String path, String field, String authorization) {
+        DashboardMetric unavailable = new DashboardMetric(null, null);
+        return webClient.get()
+                .uri("http://gateway-service:8080/api" + path)
+                .header(HttpHeaders.AUTHORIZATION, authorization)
+                .exchangeToMono(response -> {
+                    HttpStatusCode status = response.statusCode();
+                    if (status.value() == 401 || status.value() == 403) {
+                        return response.releaseBody().thenReturn(new DashboardMetric(null, status));
+                    }
+                    if (!status.is2xxSuccessful()) {
+                        return response.releaseBody().thenReturn(unavailable);
+                    }
+                    return response.bodyToMono(JsonNode.class).map(json -> {
+                        JsonNode result = json.path(field);
+                        return result.isIntegralNumber() && result.canConvertToLong() && result.longValue() >= 0
+                                ? new DashboardMetric(result.longValue(), null) : unavailable;
+                    }).defaultIfEmpty(unavailable);
+                })
+                .timeout(Duration.ofSeconds(3))
+                .onErrorReturn(unavailable);
+    }
+
+    private record DashboardMetric(Long count, HttpStatusCode authStatus) {}
+
+    public record DashboardSummary(Long customersCount, Long productsCount, Long pendingInvoicesCount,
+                                   Double monthlySales) {}
 
     @GetMapping("/inventory")
     public Mono<ResponseEntity<Object>> inventory(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {

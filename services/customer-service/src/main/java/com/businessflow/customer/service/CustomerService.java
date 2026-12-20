@@ -17,6 +17,10 @@ public class CustomerService {
         this.repository = repository;
     }
 
+    public long countCustomers() {
+        return repository.count();
+    }
+
     public List<CustomerResponse> list() {
         return repository.findAll().stream().map(this::toResponse).toList();
     }

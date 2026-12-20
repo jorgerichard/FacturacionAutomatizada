@@ -41,6 +41,10 @@ public class InvoiceService {
         this.paymentReceiptEvents = paymentReceiptEvents;
     }
 
+    public long countPendingInvoices() {
+        return invoiceRepository.countUnpaid();
+    }
+
     public List<InvoiceResponse> listInvoices() {
         return invoiceRepository.findAll().stream().map(this::toResponse).toList();
     }

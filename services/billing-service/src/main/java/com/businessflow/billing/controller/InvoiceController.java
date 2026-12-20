@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/invoices")
@@ -31,6 +32,11 @@ public class InvoiceController {
     @GetMapping
     public List<InvoiceResponse> listInvoices() {
         return invoiceService.listInvoices();
+    }
+
+    @GetMapping("/pending-count")
+    public Map<String, Long> countPendingInvoices() {
+        return Map.of("count", invoiceService.countPendingInvoices());
     }
 
     @GetMapping("/{id}")
