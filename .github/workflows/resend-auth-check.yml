@@ -51,3 +51,5 @@ jobs:
           except (smtplib.SMTPException, OSError) as exc:
               raise SystemExit(f"RESEND_AUTH_RESULT={stage}_{type(exc).__name__}") from None
           PY
+
+# Approved staging key rotation: authenticate only; never send a message.
