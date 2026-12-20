@@ -43,8 +43,18 @@ class PaymentReceiptHttpTest {
         assertThat(created.getBody().get("paymentStatus")).isEqualTo("Pendiente");
         assertThat(events.findById(id)).isEmpty();
 
+        var paymentPath = "/api/invoices/" + id + "/payment-status";
+        for (String invalid : new String[]{"", "Aprobada"}) {
+            var rejected = http.exchange(paymentPath, HttpMethod.PUT,
+                    new HttpEntity<>(Map.of("paymentStatus", invalid)), Map.class);
+            assertThat(rejected.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(http.getForObject("/api/invoices/" + id, Map.class).get("paymentStatus"))
+                    .isEqualTo("Pendiente");
+            assertThat(events.findById(id)).isEmpty();
+        }
+
         var responses = IntStream.range(0, 3).mapToObj(i -> CompletableFuture.supplyAsync(() -> http.exchange(
-                "/api/invoices/" + id + "/payment-status", HttpMethod.PUT,
+                paymentPath, HttpMethod.PUT,
                 new HttpEntity<>(Map.of("paymentStatus", "Pagada")), Map.class))).toList();
         responses.forEach(response -> assertThat(response.join().getStatusCode()).isEqualTo(HttpStatus.OK));
         assertThat(events.count()).isEqualTo(1);
