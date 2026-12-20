@@ -11,6 +11,7 @@ on:
       - 'frontend/package*.json'
       - 'frontend/e2e/**'
       - 'scripts/ci-businessflow-load.mjs'
+      - 'scripts/ci-businessflow-mixed.mjs'
 
 permissions:
   contents: read
@@ -375,6 +376,11 @@ jobs:
         env:
           BUSINESSFLOW_LOAD_REPORT: ${{ runner.temp }}/businessflow-load
         run: node scripts/ci-businessflow-load.mjs
+
+      - name: Measure sustained mixed traffic including invoice creation and payment
+        env:
+          BUSINESSFLOW_LOAD_REPORT: ${{ runner.temp }}/businessflow-load
+        run: node scripts/ci-businessflow-mixed.mjs
 
       - name: Publish concurrency results
         if: always()
