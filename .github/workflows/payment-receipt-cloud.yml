@@ -1,5 +1,7 @@
 name: BusinessFlow payment and documents
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [feature/payment-receipt-flow]
     paths:
@@ -17,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: businessflow-payment-receipt
+  group: businessflow-payment-receipt-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
