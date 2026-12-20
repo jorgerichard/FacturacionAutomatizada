@@ -143,6 +143,52 @@ jobs:
           echo "Flyway V1 did not apply on clean MySQL" >&2
           exit 1
 
+      - name: Verify customer schema upgrade preserves existing rows in MySQL
+        run: |
+          set -euo pipefail
+          mysql_ci() {
+            docker compose exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -h 127.0.0.1 -uroot -sN "$@"
+          }
+          mysql_ci <<'SQL'
+          CREATE DATABASE customer_upgrade_ci;
+          CREATE USER 'customer_upgrade_ci'@'%' IDENTIFIED BY 'local-ci-upgrade-only';
+          GRANT ALL PRIVILEGES ON customer_upgrade_ci.* TO 'customer_upgrade_ci'@'%';
+          USE customer_upgrade_ci;
+          CREATE TABLE customers (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            rut VARCHAR(255) NOT NULL UNIQUE,
+            email VARCHAR(255) NOT NULL
+          );
+          INSERT INTO customers (id, name, rut, email)
+          VALUES (17, 'Cliente existente', '1-9', 'existing@example.test');
+          SQL
+          [ "$(mysql_ci -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='customer_upgrade_ci' AND table_name='flyway_schema_history'")" = 0 ]
+          upgrade_container=businessflow-customer-upgrade-ci
+          cleanup_upgrade() { docker rm -f "$upgrade_container" >/dev/null 2>&1 || true; }
+          trap cleanup_upgrade EXIT
+          docker compose run --no-deps -d --name "$upgrade_container" \
+            -e 'DB_URL=jdbc:mysql://mysql:3306/customer_upgrade_ci?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC' \
+            -e DB_USERNAME=customer_upgrade_ci -e DB_PASSWORD=local-ci-upgrade-only \
+            -e EUREKA_CLIENT_ENABLED=false -e SPRING_BOOT_ADMIN_CLIENT_ENABLED=false \
+            customer-service
+          status=starting
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect -f '{{if .State.Running}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$upgrade_container")
+            if [ "$status" = healthy ]; then break; fi
+            if [ "$status" = exited ] || [ "$status" = unhealthy ]; then break; fi
+            sleep 2
+          done
+          if [ "$status" != healthy ]; then
+            docker logs --tail 100 "$upgrade_container" >&2
+            echo "Customer service did not start after the legacy MySQL upgrade: $status" >&2
+            exit 1
+          fi
+          [ "$(mysql_ci customer_upgrade_ci -e "SELECT COUNT(*) FROM flyway_schema_history WHERE version='1' AND success=1")" = 1 ]
+          [ "$(mysql_ci customer_upgrade_ci -e "SELECT COUNT(*) FROM customers WHERE id=17 AND name='Cliente existente' AND rut='1-9' AND email='existing@example.test'")" = 1 ]
+          [ "$(mysql_ci customer_upgrade_ci -e "SELECT COUNT(*) FROM customers")" = 1 ]
+          echo "MySQL upgrade verified: the existing customer record survived Flyway V1 and Customer started with schema validation."
+
       - name: Install PDF comparison tools
         run: |
           if ! command -v pdftoppm >/dev/null || ! command -v pdftotext >/dev/null; then
