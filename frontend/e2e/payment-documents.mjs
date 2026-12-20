@@ -138,6 +138,121 @@ async function assertCollections(page, nav, invoice, paid) {
   }
 }
 
+
+function reportPersistence(caseId, status, details) {
+  // A diagnostic result is not an acceptance-test pass or a suite waiver.
+  console.log('QA_FINDING ' + caseId + ' status=' + status + ' ' + details);
+  if (status !== 'PERSISTED') {
+    console.warn('::warning title=BusinessFlow ' + caseId + '::' + status + ' ' + details);
+  }
+}
+
+async function withDiagnosticPage(browser, caseId, check) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15_000);
+  try {
+    await page.goto(base);
+    await page.getByPlaceholder('tu@empresa.cl', { exact: true }).fill(username);
+    await page.locator('input[type=password]').fill(password);
+    const [inventoryResponse] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/inventory') && r.request().method() === 'GET'),
+      page.getByRole('button', { name: 'Entrar al panel' }).click(),
+    ]);
+    assert.ok(inventoryResponse.ok(), 'Could not load the lab inventory on login');
+    await page.getByRole('button', { name: 'Cerrar sesión' }).waitFor();
+    await check(page);
+  } catch (err) {
+    // Keep diagnostics non-blocking, but explicitly record a broken or incomplete probe.
+    reportPersistence(caseId, 'INCONCLUSIVE', 'diagnostic_error=' + err.name);
+  } finally {
+    await page.close();
+  }
+}
+
+async function reloadDiagnosticPage(page) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/inventory') && r.request().method() === 'GET'),
+    page.reload(),
+  ]);
+  assert.ok(response.ok(), 'Could not reload lab inventory');
+  await page.getByRole('button', { name: 'Cerrar sesión' }).waitFor();
+}
+
+async function diagnoseInventoryMovement(browser, token) {
+  await withDiagnosticPage(browser, 'QA-042', async page => {
+    const f = smokeFixtures;
+    const openInventory = () => page.getByRole('navigation').getByRole('button', { name: /Inventario/ }).click();
+    const fromServer = async () => (await api('/inventory', { token }))
+      .find(item => item.sku === f.stockSku)?.stock;
+
+    await openInventory();
+    await page.getByPlaceholder('Buscar por producto o SKU').fill(f.stockSku);
+    const row = rowWith(page, f.stockSku);
+    await row.waitFor();
+    const stockCell = row.getByRole('cell').nth(2);
+    const initial = Number(await stockCell.innerText());
+    assert.equal(initial, 7, 'Unexpected isolated inventory fixture');
+    assert.equal(await fromServer(), initial);
+
+    const quantity = 3;
+    await page.getByPlaceholder('SKU o producto', { exact: true }).fill(f.stockSku);
+    await page.getByPlaceholder('Cantidad', { exact: true }).fill(String(quantity));
+    await page.getByPlaceholder('Notas del movimiento').fill('Ingreso controlado QA');
+    await page.getByRole('button', { name: 'Registrar movimiento', exact: true }).click();
+    await page.getByText('Movimiento de inventario registrado.', { exact: true }).waitFor();
+    await row.getByRole('cell', { name: String(initial + quantity), exact: true }).waitFor();
+    const immediate = Number(await stockCell.innerText());
+    const apiBeforeReload = await fromServer();
+
+    await reloadDiagnosticPage(page);
+    await openInventory();
+    await page.getByPlaceholder('Buscar por producto o SKU').fill(f.stockSku);
+    await row.waitFor();
+    const reloaded = Number(await stockCell.innerText());
+    const apiAfterReload = await fromServer();
+    assert.ok(Number.isFinite(reloaded) && Number.isFinite(apiAfterReload), 'Missing stock observation');
+
+    const status = reloaded === immediate && apiAfterReload === immediate ? 'PERSISTED'
+      : reloaded === initial && apiAfterReload === initial ? 'NOT_PERSISTED' : 'INCONSISTENT';
+    reportPersistence('QA-042', status,
+      'initial=' + initial + ' ui_after=' + immediate + ' api_after_action=' + apiBeforeReload
+      + ' ui_after_reload=' + reloaded + ' api_after_reload=' + apiAfterReload);
+  });
+}
+
+async function diagnoseSalesOrder(browser) {
+  await withDiagnosticPage(browser, 'QA-046', async page => {
+    const customer = 'Cliente persistencia orden QA';
+    const openSales = () => page.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+
+    await openSales();
+    await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
+    assert.equal(await rowWith(page, customer).count(), 0, 'Sales fixture already exists');
+    await page.getByRole('button', { name: 'Crear nueva orden' }).click();
+    await page.getByPlaceholder('Cliente', { exact: true }).fill(customer);
+    await page.getByPlaceholder('Producto', { exact: true }).fill(smokeFixtures.product);
+    await page.getByPlaceholder('Cantidad', { exact: true }).fill('2');
+    await page.getByRole('button', { name: 'Registrar orden' }).click();
+    const order = rowWith(page, customer);
+    await order.getByRole('cell', { name: 'Borrador', exact: true }).waitFor();
+    await order.getByRole('cell', { name: smokeFixtures.product, exact: true }).waitFor();
+    const confirmed = await order.count();
+    assert.equal(confirmed, 1, 'Expected exactly one newly displayed sales order');
+
+    await reloadDiagnosticPage(page);
+    await openSales();
+    await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
+    const reloaded = await order.count();
+    let status = reloaded === 0 ? 'NOT_PERSISTED' : 'INCONSISTENT';
+    if (reloaded === 1 && await order.getByRole('cell', { name: 'Borrador', exact: true }).count() === 1
+      && await order.getByRole('cell', { name: smokeFixtures.product, exact: true }).count() === 1) {
+      status = 'PERSISTED';
+    }
+    reportPersistence('QA-046', status, 'ui_rows_after_save=' + confirmed + ' ui_rows_after_reload=' + reloaded
+      + ' scope=browser_reload');
+  });
+}
+
 async function retry(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   let lastFailure;
@@ -334,6 +449,10 @@ try {
   assert.equal((await attempt('/document-emails/send', operatorToken, { previewId: draft.previewId })).status, 403);
   assert.equal((await captured()).length, 2, 'A denied request must not create a message');
   console.log('Verified: operator downloads PDF, has no send button and cannot preview or confirm email');
+  if (navigationSmoke) {
+    await diagnoseInventoryMovement(browser, token);
+    await diagnoseSalesOrder(browser);
+  }
 } finally {
   if (browser) await browser.close();
   vite.kill();
