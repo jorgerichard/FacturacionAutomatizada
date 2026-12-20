@@ -385,6 +385,77 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Verify failed SMTP attempts remain visible without duplicate confirmation
+        run: |
+          DOCUMENT_MAIL_ENABLED=true DOCUMENT_MAIL_HOST=127.0.0.1 DOCUMENT_MAIL_PORT=1 \
+          DOCUMENT_MAIL_REQUIRE_STARTTLS=false DOCUMENT_MAIL_USERNAME='' DOCUMENT_MAIL_PASSWORD='' \
+          docker compose up -d --no-deps --force-recreate bff-service
+          python3 - <<'PY'
+          import collections
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          origin = "http://127.0.0.1:8090/api"
+
+          def request(path, data=None, token=None):
+              headers = {}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              if token is not None:
+                  headers["Authorization"] = "Bearer " + token
+              body = json.dumps(data).encode() if data is not None else None
+              req = urllib.request.Request(origin + path, data=body, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=12) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as err:
+                  return err.code, json.load(err)
+
+          deadline = time.monotonic() + 90
+          while time.monotonic() < deadline:
+              try:
+                  if request("/document-emails/availability") == (200, {"enabled": True}):
+                      break
+              except OSError:
+                  pass
+              time.sleep(2)
+          else:
+              raise AssertionError("BFF did not start with the isolated failure fixture")
+
+          status, login = request("/auth/login", {
+              "username": os.environ["BUSINESSFLOW_SEED_ADMIN_USERNAME"],
+              "password": os.environ["BUSINESSFLOW_SEED_ADMIN_PASSWORD"],
+          })
+          assert status == 200
+          token = login["token"]
+          status, invoices = request("/invoices", token=token)
+          assert status == 200
+          invoice_id = invoices[0]["id"]
+          path = f"/document-emails/factura/{invoice_id}/history"
+
+          def states():
+              status, rows = request(path, token=token)
+              assert status == 200
+              return collections.Counter(record["state"] for record in rows)
+
+          before = states()
+          assert before["SMTP_ACCEPTED"] == 1
+          status, preview = request(f"/document-emails/factura/{invoice_id}/preview", {}, token)
+          assert status == 200 and preview["recipient"].endswith("@example.test")
+          body = {"previewId": preview["previewId"]}
+          status, _ = request("/document-emails/send", body, token)
+          assert status == 502, f"Expected SMTP not confirmed, got HTTP {status}"
+          after = states()
+          assert after == before + collections.Counter({"SMTP_UNCONFIRMED": 1}), after
+          status, _ = request("/document-emails/send", body, token)
+          assert status == 409, f"Expected exhausted confirmation, got HTTP {status}"
+          assert states() == after, "Reusing a confirmation created another history record"
+          print("Verified: SMTP outage records one unconfirmed attempt; duplicate confirmation is rejected.")
+          PY
+
       - name: Show container diagnostics on failure
         if: failure()
         run: |
