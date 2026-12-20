@@ -20,6 +20,7 @@ const smokeFixtures = {
   email: 'qa-navigation@example.test',
   product: 'Producto QA navegación',
   sku: 'BF-QA-NAV-PROD',
+  productPrice: 1234.56,
   stockName: 'Inventario QA navegación',
   stockSku: 'BF-QA-NAV-STOCK',
   salesCustomer: 'Cliente orden QA',
@@ -35,7 +36,7 @@ function prepareNavigationData() {
     'mysql', '--default-character-set=utf8mb4', '-h', '127.0.0.1', '-uroot', 'businessflow'], {
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
-    input: "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA navegación', 'BF-QA-NAV-PROD', 1200);\n"
+    input: "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA navegación', 'BF-QA-NAV-PROD', 1234.56);\n"
       + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200);\n",
     encoding: 'utf8',
     timeout: 15_000,
@@ -114,14 +115,14 @@ async function runNavigationSmoke(page, nav, token) {
   await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
   await page.getByRole('button', { name: 'Crear nueva orden' }).click();
   await page.getByPlaceholder('Cliente', { exact: true }).fill(f.salesCustomer);
-  await page.getByPlaceholder('Producto', { exact: true }).fill(f.product);
+  await page.getByRole('combobox', { name: 'Producto de la orden' }).selectOption({ label: `${f.product} (${f.sku})` });
   await page.getByPlaceholder('Cantidad', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Registrar orden' }).click();
   await page.getByPlaceholder('Buscar por cliente, pedido o producto').fill(f.salesCustomer);
   await rowWith(page, f.salesCustomer).getByRole('cell', { name: 'Borrador', exact: true }).waitFor();
   await page.getByRole('combobox').selectOption('Entregada');
   await rowWith(page, f.salesCustomer).waitFor({ state: 'hidden' });
-  console.log('QA_NAV PASS Ventas: UI-only draft order and status filter; persistence not covered');
+  console.log('QA_NAV PASS Ventas: draft order via backend and status filter');
 }
 
 async function assertCollections(page, nav, invoice, paid) {
@@ -236,37 +237,65 @@ async function verifyInventoryMovement(browser, token) {
   }, true);
 }
 
-async function diagnoseSalesOrder(browser) {
+async function verifySalesOrder(browser, token, attempt, operatorToken) {
   await withDiagnosticPage(browser, 'QA-046', async page => {
+    const f = smokeFixtures;
     const customer = 'Cliente persistencia orden QA';
+    const product = (await api('/products', { token })).find(item => item.sku === f.sku);
+    assert.equal(product?.price, f.productPrice);
     const openSales = () => page.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    const sale = { customerName: customer, productId: product.id, quantity: 3, status: 'Borrador' };
+    assert.equal((await attempt('/sales-orders', undefined, sale)).status, 401);
+    assert.equal((await attempt('/sales-orders', operatorToken, sale)).status, 403);
+    for (const quantity of [0, -1, 1.5]) {
+      assert.equal((await attempt('/sales-orders', token, { ...sale, quantity })).status, 400);
+    }
+    assert.equal((await attempt('/sales-orders', token, { ...sale, productId: 2147483647 })).status, 404);
+    assert.equal((await api('/sales-orders', { token })).filter(item => item.customer === customer).length, 0);
 
     await openSales();
     await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
-    assert.equal(await rowWith(page, customer).count(), 0, 'Sales fixture already exists');
     await page.getByRole('button', { name: 'Crear nueva orden' }).click();
     await page.getByPlaceholder('Cliente', { exact: true }).fill(customer);
-    await page.getByPlaceholder('Producto', { exact: true }).fill(smokeFixtures.product);
-    await page.getByPlaceholder('Cantidad', { exact: true }).fill('2');
-    await page.getByRole('button', { name: 'Registrar orden' }).click();
-    const order = rowWith(page, customer);
-    await order.getByRole('cell', { name: 'Borrador', exact: true }).waitFor();
-    await order.getByRole('cell', { name: smokeFixtures.product, exact: true }).waitFor();
-    const confirmed = await order.count();
-    assert.equal(confirmed, 1, 'Expected exactly one newly displayed sales order');
+    await page.getByRole('combobox', { name: 'Producto de la orden' }).selectOption(String(product.id));
+    await page.getByPlaceholder('Cantidad', { exact: true }).fill('3');
+    const [saved] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/sales-orders') && r.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Registrar orden' }).click(),
+    ]);
+    assert.equal(saved.status(), 201);
+    const created = await saved.json();
+    assert.ok(Number.isSafeInteger(created.id) && created.id > 0);
+    assert.deepEqual([created.quantity, created.productId, created.unitPrice, created.total], [3, product.id, 1234.56, 3703.68]);
+    const row = rowWith(page, customer);
+    const totalLabel = '$' + Number(3703.68).toLocaleString('es-CL', { maximumFractionDigits: 4 });
+    await row.getByRole('cell', { name: '#' + created.id, exact: true }).waitFor();
+    await row.getByRole('cell', { name: totalLabel, exact: true }).waitFor();
+    await row.getByRole('cell', { name: '3', exact: true }).waitFor();
+    assert.equal(await row.count(), 1);
 
-    await reloadDiagnosticPage(page);
-    await openSales();
-    await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
-    const reloaded = await order.count();
-    let status = reloaded === 0 ? 'NOT_PERSISTED' : 'INCONSISTENT';
-    if (reloaded === 1 && await order.getByRole('cell', { name: 'Borrador', exact: true }).count() === 1
-      && await order.getByRole('cell', { name: smokeFixtures.product, exact: true }).count() === 1) {
-      status = 'PERSISTED';
+    try {
+      await api('/products/' + product.id, { method: 'PUT', token, data: { name: f.product, sku: f.sku, price: 2000 } });
+      const [loaded] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/api/sales-orders') && r.request().method() === 'GET'),
+        page.reload(),
+      ]);
+      assert.ok(loaded.ok());
+      const persisted = (await loaded.json()).filter(item => item.customer === customer);
+      assert.equal(persisted.length, 1);
+      assert.deepEqual([persisted[0].id, persisted[0].status, persisted[0].quantity,
+        persisted[0].unitPrice, persisted[0].total], [created.id, 'Borrador', 3, 1234.56, 3703.68]);
+      await openSales();
+      await row.getByRole('cell', { name: '#' + created.id, exact: true }).waitFor();
+      await row.getByRole('cell', { name: totalLabel, exact: true }).waitFor();
+      assert.equal(await row.count(), 1);
+    } finally {
+      await api('/products/' + product.id, { method: 'PUT', token,
+        data: { name: f.product, sku: f.sku, price: f.productPrice } });
     }
-    reportPersistence('QA-046', status, 'ui_rows_after_save=' + confirmed + ' ui_rows_after_reload=' + reloaded
-      + ' scope=browser_reload');
-  });
+    reportPersistence('QA-046', 'PERSISTED', 'same_id_after_reload=true rows_after_reload=1');
+    console.log('QA_SALES PASS exact catalogue price snapshot; invalid quantities and unknown product rejected; HTTP 401/403 enforced');
+  }, true);
 }
 
 async function retry(check, message, timeout = 30_000) {
@@ -475,7 +504,10 @@ try {
     assert.equal(await operatorPage.getByRole('button', { name: 'Registrar movimiento' }).count(), 0);
     assert.equal((await api('/inventory', { token })).find(item => item.sku === smokeFixtures.stockSku).stock, 10);
     console.log('QA_INV PASS anonymous 401; operator write 403, read remains available and stock is unchanged');
-    await diagnoseSalesOrder(browser);
+    await verifySalesOrder(browser, token, attempt, operatorToken);
+    await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
+    assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);
   }
 } finally {
   if (browser) await browser.close();

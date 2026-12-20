@@ -3,6 +3,8 @@ import { buildApiUrl } from './api';
 import { downloadBusinessPdf } from './documentDownload';
 import DocumentMailButton from './DocumentMailButton';
 
+const initialOrder = { customerName: '', productId: '', quantity: '1', status: 'Borrador' };
+
 const navItems = [
   { key: 'overview', label: 'Resumen', icon: '📊' },
   { key: 'customers', label: 'Clientes', icon: '👥' },
@@ -38,8 +40,9 @@ function App() {
   const [feedback, setFeedback] = useState('');
   const [invoiceForm, setInvoiceForm] = useState({ customerId: '', total: '0' });
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
-  const [orderForm, setOrderForm] = useState({ customerName: '', productName: '', quantity: '1', status: 'Borrador' });
+  const [orderForm, setOrderForm] = useState(initialOrder);
   const [showOrderForm, setShowOrderForm] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
   const [receiptForm, setReceiptForm] = useState({ invoiceId: '', customerId: '', amount: '0', currency: 'PEN', notes: '' });
   const [receipts, setReceipts] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -284,6 +287,9 @@ function App() {
         const data = await inventoryResponse.json();
         if (revision === inventoryRevision.current) setInventory(data);
       }
+
+      const ordersResponse = await fetchWithAuth('/api/sales-orders');
+      if (ordersResponse?.ok) setOrders(await ordersResponse.json());
     } catch (error) {
       handleApiError(error);
     }
@@ -403,6 +409,10 @@ function App() {
     setQuotations([]);
     setInvoices([]);
     setInventory([]);
+    setOrders([]);
+    setOrderForm(initialOrder);
+    setShowOrderForm(false);
+    setSavingOrder(false);
     setReceipts([]);
     setDashboard(null);
     setUserRoles([]);
@@ -458,6 +468,35 @@ function App() {
       }
     } catch (error) {
       handleApiError(error);
+    }
+  };
+
+  const handleCreateOrder = async (event) => {
+    event.preventDefault();
+    if (!isAdmin || savingOrder) return;
+    setSavingOrder(true);
+    setStatusError('');
+    setFeedback('');
+    try {
+      const response = await fetchWithAuth('/api/sales-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...orderForm, productId: Number(orderForm.productId), quantity: Number(orderForm.quantity) }),
+      });
+      if (!response?.ok) {
+        const details = await response?.json().catch(() => null);
+        setStatusError(details?.message || 'No se pudo guardar la orden. Revisa el listado antes de volver a intentarlo.');
+        return;
+      }
+      const order = await response.json();
+      setOrders((current) => [order, ...current.filter((existing) => existing.id !== order.id)]);
+      setOrderForm(initialOrder);
+      setShowOrderForm(false);
+      setFeedback('Orden de venta creada.');
+    } catch (error) {
+      handleApiError(error);
+    } finally {
+      setSavingOrder(false);
     }
   };
 
@@ -1096,7 +1135,7 @@ function App() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
                       <div>
                         <h2 style={{ margin: 0, color: '#f8fafc' }}>Ventas</h2>
-                        <p style={{ margin: '0.2rem 0 0', color: '#94a3b8' }}>Órdenes, cotizaciones confirmadas y estados de entrega</p>
+                        <p style={{ margin: '0.2rem 0 0', color: '#94a3b8' }}>Órdenes de venta y estados de entrega</p>
                       </div>
                       <span style={{ padding: '0.4rem 0.7rem', borderRadius: '999px', background: '#172b4d', color: '#a5b4fc', fontWeight: 700 }}>{filteredOrders.length} órdenes</span>
                     </div>
@@ -1122,40 +1161,26 @@ function App() {
                   </div>
                   <div style={{ padding: '1rem 1.2rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                      <button
+                      {isAdmin && <button
                         type="button"
                         onClick={() => setShowOrderForm((visible) => !visible)}
                         style={{ border: 'none', borderRadius: '12px', padding: '0.9rem 1rem', background: '#10b981', color: 'white', fontWeight: 700, cursor: 'pointer' }}
                       >
                         {showOrderForm ? 'Ocultar formulario' : 'Crear nueva orden'}
-                      </button>
+                      </button>}
                       <span style={{ color: '#475569' }}>Usa el filtro para encontrar pedidos más rápido.</span>
                     </div>
-                    {showOrderForm && (
-                      <form onSubmit={(event) => {
-                        event.preventDefault();
-                        const nextId = orders.length + 1;
-                        setOrders((current) => [
-                          ...current,
-                          {
-                            id: nextId,
-                            customer: orderForm.customerName || 'Cliente anónimo',
-                            product: orderForm.productName || 'Producto no especificado',
-                            quantity: Number(orderForm.quantity),
-                            total: Number(orderForm.quantity) * 1200,
-                            status: orderForm.status,
-                          },
-                        ]);
-                        setOrderForm({ customerName: '', productName: '', quantity: '1', status: 'Borrador' });
-                        setShowOrderForm(false);
-                        setFeedback('Orden de venta creada.');
-                      }} style={{ marginTop: '1rem', display: 'grid', gap: '0.8rem', border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '14px', padding: '1rem', background: '#111827' }}>
+                    {isAdmin && showOrderForm && (
+                      <form onSubmit={handleCreateOrder} style={{ marginTop: '1rem', display: 'grid', gap: '0.8rem', border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '14px', padding: '1rem', background: '#111827' }}>
                         <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
-                          <input value={orderForm.customerName} onChange={(event) => setOrderForm({ ...orderForm, customerName: event.target.value })} placeholder="Cliente" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
-                          <input value={orderForm.productName} onChange={(event) => setOrderForm({ ...orderForm, productName: event.target.value })} placeholder="Producto" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                          <input required maxLength={255} value={orderForm.customerName} onChange={(event) => setOrderForm({ ...orderForm, customerName: event.target.value })} placeholder="Cliente" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                          <select required aria-label="Producto de la orden" value={orderForm.productId} onChange={(event) => setOrderForm({ ...orderForm, productId: event.target.value })} style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}>
+                            <option value="">Selecciona un producto</option>
+                            {products.map((product) => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}
+                          </select>
                         </div>
                         <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
-                          <input type="number" min="1" value={orderForm.quantity} onChange={(event) => setOrderForm({ ...orderForm, quantity: event.target.value })} placeholder="Cantidad" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                          <input required type="number" min="1" step="1" value={orderForm.quantity} onChange={(event) => setOrderForm({ ...orderForm, quantity: event.target.value })} placeholder="Cantidad" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                           <select value={orderForm.status} onChange={(event) => setOrderForm({ ...orderForm, status: event.target.value })} style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}>
                             <option value="Borrador">Borrador</option>
                             <option value="Confirmada">Confirmada</option>
@@ -1163,7 +1188,7 @@ function App() {
                             <option value="Entregada">Entregada</option>
                           </select>
                         </div>
-                        <button type="submit" style={{ width: '180px', border: 'none', borderRadius: '12px', padding: '0.9rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Registrar orden</button>
+                        <button type="submit" disabled={savingOrder} style={{ width: '180px', border: 'none', borderRadius: '12px', padding: '0.9rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Registrar orden</button>
                       </form>
                     )}
                   </div>
@@ -1184,6 +1209,7 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}># Orden</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Cliente</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Producto</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Cantidad</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Total</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Estado</th>
                         </tr>
@@ -1194,7 +1220,8 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>#{order.id}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.customer}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.product}</td>
-                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${order.total.toLocaleString('es-CL')}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.quantity}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${order.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: order.status === 'Entregada' ? '#dcfce7' : '#fef3c7', color: order.status === 'Entregada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{order.status}</span>
                             </td>
