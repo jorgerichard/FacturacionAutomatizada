@@ -43,6 +43,10 @@ public class InventoryItemEntity {
         return stock;
     }
 
+    public void setStock(Integer stock) {
+        this.stock = stock;
+    }
+
     public Double getPrice() {
         return price;
     }

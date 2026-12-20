@@ -147,7 +147,7 @@ function reportPersistence(caseId, status, details) {
   }
 }
 
-async function withDiagnosticPage(browser, caseId, check) {
+async function withDiagnosticPage(browser, caseId, check, strict = false) {
   const page = await browser.newPage();
   page.setDefaultTimeout(15_000);
   try {
@@ -162,6 +162,7 @@ async function withDiagnosticPage(browser, caseId, check) {
     await page.getByRole('button', { name: 'Cerrar sesión' }).waitFor();
     await check(page);
   } catch (err) {
+    if (strict) throw err;
     // Keep diagnostics non-blocking, but explicitly record a broken or incomplete probe.
     reportPersistence(caseId, 'INCONCLUSIVE', 'diagnostic_error=' + err.name);
   } finally {
@@ -178,7 +179,7 @@ async function reloadDiagnosticPage(page) {
   await page.getByRole('button', { name: 'Cerrar sesión' }).waitFor();
 }
 
-async function diagnoseInventoryMovement(browser, token) {
+async function verifyInventoryMovement(browser, token) {
   await withDiagnosticPage(browser, 'QA-042', async page => {
     const f = smokeFixtures;
     const openInventory = () => page.getByRole('navigation').getByRole('button', { name: /Inventario/ }).click();
@@ -195,10 +196,14 @@ async function diagnoseInventoryMovement(browser, token) {
     assert.equal(await fromServer(), initial);
 
     const quantity = 3;
-    await page.getByPlaceholder('SKU o producto', { exact: true }).fill(f.stockSku);
+    await page.getByPlaceholder('SKU exacto', { exact: true }).fill(f.stockSku);
     await page.getByPlaceholder('Cantidad', { exact: true }).fill(String(quantity));
-    await page.getByPlaceholder('Notas del movimiento').fill('Ingreso controlado QA');
-    await page.getByRole('button', { name: 'Registrar movimiento', exact: true }).click();
+    const [saved] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/inventory/movements') && r.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Registrar movimiento', exact: true }).click(),
+    ]);
+    assert.equal(saved.status(), 200, 'Movement must be confirmed by the real BFF');
+    assert.equal((await saved.json()).stock, initial + quantity);
     await page.getByText('Movimiento de inventario registrado.', { exact: true }).waitFor();
     await row.getByRole('cell', { name: String(initial + quantity), exact: true }).waitFor();
     const immediate = Number(await stockCell.innerText());
@@ -212,12 +217,23 @@ async function diagnoseInventoryMovement(browser, token) {
     const apiAfterReload = await fromServer();
     assert.ok(Number.isFinite(reloaded) && Number.isFinite(apiAfterReload), 'Missing stock observation');
 
-    const status = reloaded === immediate && apiAfterReload === immediate ? 'PERSISTED'
-      : reloaded === initial && apiAfterReload === initial ? 'NOT_PERSISTED' : 'INCONSISTENT';
-    reportPersistence('QA-042', status,
-      'initial=' + initial + ' ui_after=' + immediate + ' api_after_action=' + apiBeforeReload
-      + ' ui_after_reload=' + reloaded + ' api_after_reload=' + apiAfterReload);
-  });
+    assert.deepEqual([immediate, apiBeforeReload, reloaded, apiAfterReload], [10, 10, 10, 10],
+      'The updated stock must persist through the API and after reload');
+
+    await page.getByPlaceholder('SKU exacto', { exact: true }).fill(f.stockSku);
+    await page.getByRole('combobox', { name: 'Tipo de movimiento' }).selectOption('OUT');
+    await page.getByPlaceholder('Cantidad', { exact: true }).fill('11');
+    const [rejected] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/inventory/movements') && r.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Registrar movimiento', exact: true }).click(),
+    ]);
+    assert.equal(rejected.status(), 409, 'An excessive exit must be rejected');
+    await page.getByText('Stock insuficiente para registrar la salida.', { exact: true }).waitFor();
+    assert.equal(Number(await stockCell.innerText()), 10);
+    assert.equal(await fromServer(), 10);
+    reportPersistence('QA-042', 'PERSISTED',
+      'initial=7 ui_after=10 api_after_action=10 ui_after_reload=10 api_after_reload=10 excessive_exit=409');
+  }, true);
 }
 
 async function diagnoseSalesOrder(browser) {
@@ -450,7 +466,15 @@ try {
   assert.equal((await captured()).length, 2, 'A denied request must not create a message');
   console.log('Verified: operator downloads PDF, has no send button and cannot preview or confirm email');
   if (navigationSmoke) {
-    await diagnoseInventoryMovement(browser, token);
+    await verifyInventoryMovement(browser, token);
+    const motionBody = { sku: smokeFixtures.stockSku, type: 'IN', quantity: 2 };
+    assert.equal((await attempt('/inventory/movements', undefined, motionBody)).status, 401);
+    assert.equal((await attempt('/inventory/movements', operatorToken, motionBody)).status, 403);
+    await operatorPage.getByRole('navigation').getByRole('button', { name: /Inventario/ }).click();
+    await rowWith(operatorPage, smokeFixtures.stockSku).waitFor();
+    assert.equal(await operatorPage.getByRole('button', { name: 'Registrar movimiento' }).count(), 0);
+    assert.equal((await api('/inventory', { token })).find(item => item.sku === smokeFixtures.stockSku).stock, 10);
+    console.log('QA_INV PASS anonymous 401; operator write 403, read remains available and stock is unchanged');
     await diagnoseSalesOrder(browser);
   }
 } finally {

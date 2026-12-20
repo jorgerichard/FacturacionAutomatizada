@@ -137,6 +137,22 @@ public class BffController {
                 .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
+    @PostMapping("/inventory/movements")
+    public Mono<ResponseEntity<Object>> registerInventoryMovement(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestBody Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) {
+            headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return webClient.post()
+                .uri("http://gateway-service:8080/api/inventory/movements")
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
     @GetMapping("/quotations")
     public Mono<ResponseEntity<Object>> quotations(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();

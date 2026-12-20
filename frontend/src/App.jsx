@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildApiUrl } from './api';
 import { downloadBusinessPdf } from './documentDownload';
 import DocumentMailButton from './DocumentMailButton';
@@ -48,7 +48,10 @@ function App() {
   const [productCategoryFilter, setProductCategoryFilter] = useState('Todos');
   const [inventorySearch, setInventorySearch] = useState('');
   const [receiptSearch, setReceiptSearch] = useState('');
-  const [inventoryMovement, setInventoryMovement] = useState({ sku: '', type: 'IN', quantity: '0', notes: '' });
+  const [inventoryMovement, setInventoryMovement] = useState({ sku: '', type: 'IN', quantity: '' });
+  const [savingInventoryMovement, setSavingInventoryMovement] = useState(false);
+  const movementInFlight = useRef(false);
+  const inventoryRevision = useRef(0);
   const [salesSearch, setSalesSearch] = useState('');
   const [salesStatusFilter, setSalesStatusFilter] = useState('Todos');
   const [invoiceSearch, setInvoiceSearch] = useState('');
@@ -275,10 +278,11 @@ function App() {
         setDashboard(data);
       }
 
+      const revision = inventoryRevision.current;
       const inventoryResponse = await fetchWithAuth('/api/inventory');
       if (inventoryResponse?.ok) {
         const data = await inventoryResponse.json();
-        setInventory(data);
+        if (revision === inventoryRevision.current) setInventory(data);
       }
     } catch (error) {
       handleApiError(error);
@@ -564,6 +568,54 @@ function App() {
       }
     } catch (error) {
       handleApiError(error);
+    }
+  };
+
+  const handleInventoryMovement = async () => {
+    if (!isAdmin || movementInFlight.current) return;
+    setStatusError('');
+    setFeedback('');
+
+    const { type } = inventoryMovement;
+    const sku = inventoryMovement.sku.trim();
+    const quantityInput = inventoryMovement.quantity.trim();
+    const quantity = Number(quantityInput);
+    if (!sku || sku.length > 255 || !/^\d+$/.test(quantityInput)
+        || !Number.isInteger(quantity) || quantity <= 0 || quantity > 2147483647) {
+      setStatusError('Ingresa el SKU exacto y una cantidad entera mayor que cero.');
+      return;
+    }
+
+    movementInFlight.current = true;
+    setSavingInventoryMovement(true);
+    try {
+      const response = await fetchWithAuth('/api/inventory/movements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, type, quantity }),
+      });
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) return;
+        if ([400, 404, 409].includes(response.status)) {
+          const problem = await response.json().catch(() => null);
+          setStatusError(problem?.message || 'El servidor rechazó el movimiento.');
+          return;
+        }
+        setStatusError('No se pudo confirmar el movimiento. Recarga el inventario antes de reintentar.');
+        return;
+      }
+      const confirmed = await response.json();
+      inventoryRevision.current += 1;
+      setInventory((current) => current.some((item) => item.id === confirmed.id)
+        ? current.map((item) => item.id === confirmed.id ? confirmed : item)
+        : [...current, confirmed]);
+      setInventoryMovement({ sku: '', type: 'IN', quantity: '' });
+      setFeedback('Movimiento de inventario registrado.');
+    } catch {
+      setStatusError('No se pudo confirmar el movimiento. Recarga el inventario antes de reintentar.');
+    } finally {
+      movementInFlight.current = false;
+      setSavingInventoryMovement(false);
     }
   };
 
@@ -1425,58 +1477,50 @@ function App() {
                         placeholder="Buscar por producto o SKU"
                         style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
                       />
-                      <input
-                        value={inventoryMovement.sku}
-                        onChange={(event) => setInventoryMovement({ ...inventoryMovement, sku: event.target.value })}
-                        placeholder="SKU o producto"
-                        style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
-                      />
-                      <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
-                        <select
-                          value={inventoryMovement.type}
-                          onChange={(event) => setInventoryMovement({ ...inventoryMovement, type: event.target.value })}
-                          style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
-                        >
-                          <option value="IN">Ingreso</option>
-                          <option value="OUT">Salida</option>
-                        </select>
-                        <input
-                          type="number"
-                          min="0"
-                          value={inventoryMovement.quantity}
-                          onChange={(event) => setInventoryMovement({ ...inventoryMovement, quantity: event.target.value })}
-                          placeholder="Cantidad"
-                          style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
-                        />
-                      </div>
-                      <input
-                        value={inventoryMovement.notes}
-                        onChange={(event) => setInventoryMovement({ ...inventoryMovement, notes: event.target.value })}
-                        placeholder="Notas del movimiento"
-                        style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const movement = inventoryMovement;
-                          if (!movement.sku || Number(movement.quantity) <= 0) {
-                            setStatusError('SKU y cantidad son obligatorios para registrar movimiento.');
-                            return;
-                          }
-                          setInventory((current) => current.map((item) => {
-                            if (item.sku === movement.sku || item.name.toLowerCase().includes(movement.sku.toLowerCase())) {
-                              const newStock = movement.type === 'IN' ? Number(item.stock) + Number(movement.quantity) : Number(item.stock) - Number(movement.quantity);
-                              return { ...item, stock: Math.max(newStock, 0) };
-                            }
-                            return item;
-                          }));
-                          setInventoryMovement({ sku: '', type: 'IN', quantity: '0', notes: '' });
-                          setFeedback('Movimiento de inventario registrado.');
-                        }}
-                        style={{ width: '100%', padding: '0.9rem', borderRadius: '12px', border: 'none', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}
-                      >
-                        Registrar movimiento
-                      </button>
+                      {isAdmin && (
+                        <>
+                          <input
+                            value={inventoryMovement.sku}
+                            disabled={savingInventoryMovement}
+                            maxLength={255}
+                            onChange={(event) => setInventoryMovement({ ...inventoryMovement, sku: event.target.value })}
+                            placeholder="SKU exacto"
+                            style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
+                          />
+                          <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
+                            <select
+                              aria-label="Tipo de movimiento"
+                              value={inventoryMovement.type}
+                              disabled={savingInventoryMovement}
+                              onChange={(event) => setInventoryMovement({ ...inventoryMovement, type: event.target.value })}
+                              style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
+                            >
+                              <option value="IN">Ingreso</option>
+                              <option value="OUT">Salida</option>
+                            </select>
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              max="2147483647"
+                              value={inventoryMovement.quantity}
+                              disabled={savingInventoryMovement}
+                              onChange={(event) => setInventoryMovement({ ...inventoryMovement, quantity: event.target.value })}
+                              placeholder="Cantidad"
+                              style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
+                            />
+                          </div>
+                          <p style={{ margin: 0, color: '#94a3b8' }}>Se actualiza el saldo. El historial de movimientos aún no está disponible.</p>
+                          <button
+                            type="button"
+                            disabled={savingInventoryMovement}
+                            onClick={handleInventoryMovement}
+                            style={{ width: '100%', padding: '0.9rem', borderRadius: '12px', border: 'none', background: savingInventoryMovement ? '#64748b' : '#2563eb', color: 'white', fontWeight: 700, cursor: savingInventoryMovement ? 'wait' : 'pointer' }}
+                          >
+                            {savingInventoryMovement ? 'Registrando…' : 'Registrar movimiento'}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
