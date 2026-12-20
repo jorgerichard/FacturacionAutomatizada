@@ -1,0 +1,78 @@
+name: BusinessFlow dashboard reconciliation
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/dashboard-reconciliation.yml
+      - scripts/ci-dashboard-reconciliation.py
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard-reconciliation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: businessflow-dashboard-reconciliation-ci
+      COMPOSE_FILE: docker-compose.yml:/tmp/businessflow-dashboard-reconciliation-ci.yml
+      DB_PASSWORD: ci-only-database-password
+      MYSQL_ROOT_PASSWORD: ci-only-root-password
+      RABBITMQ_PASSWORD: ci-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
+      JWT_SECRET: ci-only-dashboard-fixture-key-not-for-runtime-2026
+      ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: dashboard-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-dashboard-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: dashboard-operator@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-dashboard-operator-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      DOCUMENT_MAIL_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            services/bff-service/pom.xml
+
+      - name: Build Compose-required jars and validate diagnostic syntax
+        run: |
+          python3 -m py_compile scripts/ci-dashboard-reconciliation.py
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml -DskipTests package
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -DskipTests package
+
+      - name: Start disposable BusinessFlow services
+        run: |
+          cat > /tmp/businessflow-dashboard-reconciliation-ci.yml <<'COMPOSE'
+          services:
+            auth-service:
+              depends_on:
+                mysql-init:
+                  condition: service_completed_successfully
+          COMPOSE
+          docker compose config --quiet
+          docker compose --parallel 2 up -d --build bff-service
+
+      - name: Compare Dashboard with Customer and Billing through the BFF
+        run: python3 -u scripts/ci-dashboard-reconciliation.py
+
+      - name: Show container status on diagnostic failure
+        if: failure()
+        run: docker compose ps -a
+
+      - name: Remove disposable services and data
+        if: always()
+        run: |
+          if [ -f /tmp/businessflow-dashboard-reconciliation-ci.yml ]; then
+            docker compose down -v --remove-orphans
+          fi
