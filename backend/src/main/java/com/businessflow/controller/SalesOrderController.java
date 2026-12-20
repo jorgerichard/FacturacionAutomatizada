@@ -6,10 +6,13 @@ import com.businessflow.repository.SalesOrderRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -77,6 +80,11 @@ public class SalesOrderController {
         }
         return Order.from(orders.save(new SalesOrderEntity(customer, productId, product.getName(),
                 product.getSku(), quantity, unitPrice, total, request.status())));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> rejectOrder(ResponseStatusException error) {
+        return ResponseEntity.status(error.getStatusCode()).body(Map.of("message", error.getReason()));
     }
 
     private static ResponseStatusException badRequest(String reason) {
