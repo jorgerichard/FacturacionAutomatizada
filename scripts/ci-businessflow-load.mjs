@@ -28,7 +28,9 @@ const authorization = 'Bearer ' + token;
 const invoices = await fetch(base + '/api/invoices', { headers: { Authorization: authorization },
   signal: AbortSignal.timeout(10_000) });
 assert.equal(invoices.status, 200);
-const invoiceId = String((await invoices.json())[0]?.id);
+const invoice = (await invoices.json())[0];
+const invoiceId = String(invoice?.id);
+assert.ok(Number(invoice?.customerId) > 0, 'Missing synthetic customer');
 assert.match(invoiceId, /^\d+$/, 'Missing synthetic invoice');
 
 const endpoints = [
@@ -92,6 +94,74 @@ async function burst(endpoint, concurrency) {
   }
 }
 
+// Seed after the original burst scenarios so their baseline remains comparable.
+async function seedInvoices(customerId) {
+  const seeded = 100;
+  for (let i = 0; i < seeded; i += 5) {
+    await Promise.all(Array.from({ length: 5 }, (_, j) => fetch(base + '/api/invoices', {
+      method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId, total: 12500 + i + j }), signal: AbortSignal.timeout(10_000),
+    }).then(async res => {
+      assert.equal(res.status, 201, 'Synthetic invoice seed failed');
+      await res.arrayBuffer();
+    })));
+  }
+  const response = await fetch(base + '/api/invoices', { headers: { Authorization: authorization },
+    signal: AbortSignal.timeout(10_000) });
+  assert.equal(response.status, 200);
+  const refreshed = await response.json();
+  assert.ok(refreshed.length >= seeded, 'Synthetic invoices not visible');
+  return refreshed.length;
+}
+
+async function sustainedMix() {
+  const targetRps = 30;
+  const durationSeconds = 60;
+  const maxInFlight = 50;
+  const spacing = 1000 / targetRps;
+  const planned = durationSeconds * targetRps;
+  const agent = new http.Agent({ keepAlive: true, maxSockets: maxInFlight });
+  const inFlight = new Set();
+  const results = [[], []];
+  const dropped = [0, 0];
+  let peakInFlight = 0;
+  const start = performance.now();
+  try {
+    for (let i = 0; i < planned; i++) {
+      const when = start + i * spacing;
+      const delay = when - performance.now();
+      if (delay > 0) await sleep(delay);
+      const type = i % 5 === 4 ? 1 : 0;
+      // Drop missed slots rather than releasing accumulated work as a burst.
+      if (inFlight.size >= maxInFlight || performance.now() - when >= spacing) {
+        dropped[type]++;
+        continue;
+      }
+      const pending = sample(endpoints[type], agent).then(result => {
+        results[type].push(result);
+      });
+      inFlight.add(pending);
+      peakInFlight = Math.max(inFlight.size, peakInFlight);
+      pending.finally(() => inFlight.delete(pending));
+    }
+    await Promise.all(inFlight);
+  } finally {
+    agent.destroy();
+  }
+  return {
+    targetRps, durationSeconds, peakInFlight,
+    elapsedSeconds: +((performance.now() - start) / 1000).toFixed(3),
+    operations: results.map((samples, type) => {
+      const valid = samples.filter(x => x.code === '200').map(x => x.elapsedMs).sort((a, b) => a - b);
+      const statuses = {};
+      for (const x of samples) statuses[x.code] = (statuses[x.code] ?? 0) + 1;
+      return { operation: endpoints[type].operation, scheduled: samples.length + dropped[type],
+        sent: samples.length, ok: valid.length, errors: samples.length - valid.length, dropped: dropped[type],
+        statuses, p50Ms: percentile(valid, .5), p95Ms: percentile(valid, .95), p99Ms: percentile(valid, .99) };
+    }),
+  };
+}
+
 const results = [];
 for (const endpoint of endpoints) {
   const warmup = await burst(endpoint, 8);
@@ -104,9 +174,20 @@ for (const endpoint of endpoints) {
   }
 }
 
+const mail = await fetch(base + '/api/document-emails/availability', { signal: AbortSignal.timeout(8000) });
+assert.equal(mail.status, 200);
+assert.equal((await mail.json()).enabled, false, 'Load testing requires email disabled');
+const invoiceCount = await seedInvoices(Number(invoice.customerId));
+for (const endpoint of endpoints) {
+  const warmup = await burst(endpoint, 8);
+  assert.equal(warmup.ok, 8, 'Mixed workload warmup failed');
+}
+const steady = { invoiceCount, ...(await sustainedMix()) };
+console.log('STEADY_RESULT ' + JSON.stringify(steady));
+
 const host = { logicalCPUs: availableParallelism(), memoryGiB: +(totalmem() / 2 ** 30).toFixed(1) };
 const report = '# BusinessFlow: concurrencia en laboratorio\n\n'
-  + 'Ráfagas de una solicitud por cliente, sin subida gradual ni repeticiones sostenidas. '
+  + 'Ráfagas de una solicitud por cliente, seguidas de una medición sostenida independiente. '
   + 'El generador y Docker Compose comparten el runner (' + host.logicalCPUs + ' CPU lógicas, '
   + host.memoryGiB + ' GiB de RAM visibles). Base sintética pequeña, correo apagado. '
   + 'Las latencias solo consideran respuestas válidas; las respuestas fallidas se informan aparte. '
@@ -114,8 +195,16 @@ const report = '# BusinessFlow: concurrencia en laboratorio\n\n'
   + '| Operación | Concurrentes | Éxitos | Errores | p50 ms | p95 ms | p99 ms | Éxitos/s |\n'
   + '|---|---:|---:|---:|---:|---:|---:|---:|\n'
   + results.map(x => '| ' + [x.operation, x.concurrency, x.ok, x.errors, x.p50Ms ?? '—',
-    x.p95Ms ?? '—', x.p99Ms ?? '—', x.successfulPerSecond].join(' | ') + ' |').join('\n') + '\n';
+    x.p95Ms ?? '—', x.p99Ms ?? '—', x.successfulPerSecond].join(' | ') + ' |').join('\n') + '\n'
+  + '\n## Carga sostenida mixta\n\n'
+  + steady.targetRps + ' solicitudes/s objetivo durante ' + steady.durationSeconds
+  + ' s (80 % listados, 20 % PDF), con ' + steady.invoiceCount + ' facturas ficticias y un pico de '
+  + steady.peakInFlight + ' peticiones en curso. Los turnos omitidos no se lanzan al servicio.\n\n'
+  + '| Operación | Programadas | Enviadas | Correctas | Errores | Omitidas | p95 ms |\n'
+  + '|---|---:|---:|---:|---:|---:|---:|\n'
+  + steady.operations.map(x => '| ' + [x.operation, x.scheduled, x.sent, x.ok, x.errors, x.dropped,
+    x.p95Ms ?? '—'].join(' | ') + ' |').join('\n') + '\n';
 await mkdir(resultDir, { recursive: true });
-await writeFile(join(resultDir, 'results.json'), JSON.stringify({ host, timeoutMs, results }, null, 2) + '\n');
+await writeFile(join(resultDir, 'results.json'), JSON.stringify({ host, timeoutMs, results, steady }, null, 2) + '\n');
 await writeFile(join(resultDir, 'resultados.md'), report);
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report);

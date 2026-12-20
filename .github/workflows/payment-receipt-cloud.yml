@@ -433,7 +433,7 @@ jobs:
           token = login["token"]
           status, invoices = request("/invoices", token=token)
           assert status == 200
-          invoice_id = invoices[0]["id"]
+          invoice_id = min(row["id"] for row in invoices)
           path = f"/document-emails/factura/{invoice_id}/history"
 
           def states():
