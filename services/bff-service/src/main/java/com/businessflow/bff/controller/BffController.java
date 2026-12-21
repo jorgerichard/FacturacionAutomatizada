@@ -11,6 +11,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -126,47 +127,60 @@ public class BffController {
             return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).<Object>build());
         }
         return Mono.zip(
-                dashboardMetric("/customers/count", "count", authorization),
-                dashboardMetric("/dashboard", "productsCount", authorization),
-                dashboardMetric("/invoices/pending-count", "count", authorization)
+                dashboardSource("/customers/count", authorization),
+                dashboardSource("/dashboard", authorization),
+                dashboardSource("/invoices/pending-count", authorization),
+                dashboardSource("/invoices/collections-summary", authorization)
         ).map(values -> {
-            var authStatus = List.of(values.getT1(), values.getT2(), values.getT3()).stream()
-                    .map(DashboardMetric::authStatus).filter(Objects::nonNull).findFirst();
+            var authStatus = List.of(values.getT1(), values.getT2(), values.getT3(), values.getT4()).stream()
+                    .map(DashboardSource::authStatus).filter(Objects::nonNull).findFirst();
             if (authStatus.isPresent()) {
                 return ResponseEntity.status(authStatus.get()).<Object>build();
             }
+            JsonNode summary = values.getT4().body();
+            Long undated = readCount(summary, "paidWithoutRegisteredDate");
+            BigDecimal collected = summary != null && summary.path("collectedThisMonth").isNumber()
+                    && undated != null ? summary.path("collectedThisMonth").decimalValue() : null;
             return ResponseEntity.ok((Object) new DashboardSummary(
-                    values.getT1().count(), values.getT2().count(), values.getT3().count(), null));
+                    readCount(values.getT1().body(), "count"),
+                    readCount(values.getT2().body(), "productsCount"),
+                    readCount(values.getT3().body(), "count"), null,
+                    collected != null && collected.signum() >= 0 ? collected : null, undated));
         });
     }
 
-    private Mono<DashboardMetric> dashboardMetric(String path, String field, String authorization) {
-        DashboardMetric unavailable = new DashboardMetric(null, null);
+    private static Long readCount(JsonNode body, String field) {
+        if (body == null) return null;
+        JsonNode count = body.path(field);
+        return count.isIntegralNumber() && count.canConvertToLong() && count.longValue() >= 0
+                ? count.longValue() : null;
+    }
+
+    private Mono<DashboardSource> dashboardSource(String path, String authorization) {
+        DashboardSource unavailable = new DashboardSource(null, null);
         return webClient.get()
                 .uri("http://gateway-service:8080/api" + path)
                 .header(HttpHeaders.AUTHORIZATION, authorization)
                 .exchangeToMono(response -> {
                     HttpStatusCode status = response.statusCode();
                     if (status.value() == 401 || status.value() == 403) {
-                        return response.releaseBody().thenReturn(new DashboardMetric(null, status));
+                        return response.releaseBody().thenReturn(new DashboardSource(null, status));
                     }
                     if (!status.is2xxSuccessful()) {
                         return response.releaseBody().thenReturn(unavailable);
                     }
-                    return response.bodyToMono(JsonNode.class).map(json -> {
-                        JsonNode result = json.path(field);
-                        return result.isIntegralNumber() && result.canConvertToLong() && result.longValue() >= 0
-                                ? new DashboardMetric(result.longValue(), null) : unavailable;
-                    }).defaultIfEmpty(unavailable);
+                    return response.bodyToMono(JsonNode.class)
+                            .map(json -> new DashboardSource(json, null)).defaultIfEmpty(unavailable);
                 })
                 .timeout(Duration.ofSeconds(3))
                 .onErrorReturn(unavailable);
     }
 
-    private record DashboardMetric(Long count, HttpStatusCode authStatus) {}
+    private record DashboardSource(JsonNode body, HttpStatusCode authStatus) {}
 
     public record DashboardSummary(Long customersCount, Long productsCount, Long pendingInvoicesCount,
-                                   Double monthlySales) {}
+                                   Double monthlySales, BigDecimal collectedThisMonth,
+                                   Long paidWithoutRegisteredDate) {}
 
     @GetMapping("/inventory")
     public Mono<ResponseEntity<Object>> inventory(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {

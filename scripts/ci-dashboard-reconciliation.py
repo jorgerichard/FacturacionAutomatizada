@@ -7,6 +7,8 @@ import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 BASE_URL = "http://127.0.0.1:8090/api"
 PROJECT = "businessflow-dashboard-reconciliation-ci"
@@ -53,6 +55,8 @@ def snapshot(stage, token):
         "catalogue": dashboard["productsCount"],
         "pending": dashboard["pendingInvoicesCount"],
         "monthly_sales": dashboard["monthlySales"],
+        "collected": dashboard["collectedThisMonth"],
+        "paid_undated": dashboard["paidWithoutRegisteredDate"],
     }
     paid = [invoice for invoice in invoices if invoice["paymentStatus"] == "Pagada"]
     issued_total = sum((Decimal(str(invoice["total"])) for invoice in invoices), Decimal(0))
@@ -82,6 +86,45 @@ def seed_product():
     )
 
 
+def billing_sql(sql):
+    env = {**os.environ, "MYSQL_PWD": os.environ["MYSQL_ROOT_PASSWORD"]}
+    subprocess.run(
+        ["docker", "compose", "exec", "-T", "-e", "MYSQL_PWD", "mysql", "mysql",
+         "-h", "127.0.0.1", "-uroot", "billing_db"],
+        env=env, input=sql, text=True, check=True, timeout=15,
+    )
+
+
+def check_collections_boundaries(token, invoice, customer):
+    invoice_id = int(invoice["id"])
+    pending = {"paymentStatus": "Pendiente"}
+    paid = {"paymentStatus": "Pagada"}
+    update_path = f"/invoices/{invoice_id}/payment-status"
+    request(update_path, method="PUT", token=token, body=paid)
+    assert request("/dashboard", token=token)["collectedThisMonth"] == AMOUNT
+    request(update_path, method="PUT", token=token, body=pending)
+    assert request("/dashboard", token=token)["collectedThisMonth"] == 0
+    request(update_path, method="PUT", token=token, body=paid)
+    assert request("/dashboard", token=token)["collectedThisMonth"] == AMOUNT
+    # A legacy status without a payment record is visible but excluded.
+    legacy = request("/invoices", method="POST", expected=201, token=token,
+                     body={"customerId": customer["id"], "total": 250})
+    legacy_id = int(legacy["id"])
+    billing_sql(f"UPDATE billing_invoices SET payment_status = 'Pagada' WHERE id = {legacy_id};")
+    request(f"/invoices/{legacy_id}/payment-status", method="PUT", token=token, body=paid)
+    summary = request("/dashboard", token=token)
+    assert summary["collectedThisMonth"] == AMOUNT and summary["paidWithoutRegisteredDate"] == 1
+    # In the Chilean calendar this fixture belongs to the prior month regardless of UTC offset.
+    before = (datetime.now(ZoneInfo("America/Santiago")).date().replace(day=1)
+              - timedelta(days=2)).isoformat()
+    billing_sql("SET time_zone='+00:00'; "
+                f"UPDATE billing_payment_receipt_outbox SET confirmed_at = '{before} 12:00:00' "
+                f"WHERE invoice_id = {invoice_id};")
+    summary = request("/dashboard", token=token)
+    assert summary["collectedThisMonth"] == 0 and summary["paidWithoutRegisteredDate"] == 1
+    print("QA_COLLECTIONS PASS retries, status correction, prior month and undated legacy invoices")
+
+
 def check_billing_unavailable(token):
     # This is the disposable workflow stack; no live or deployed service is stopped.
     subprocess.run(["docker", "compose", "stop", "-t", "5", "billing-service"],
@@ -90,6 +133,7 @@ def check_billing_unavailable(token):
     assert dashboard["customersCount"] == 1 and dashboard["productsCount"] == 1
     assert dashboard["pendingInvoicesCount"] is None, "An unavailable billing count must not look like zero"
     assert dashboard["monthlySales"] is None
+    assert dashboard["collectedThisMonth"] is None and dashboard["paidWithoutRegisteredDate"] is None
     print("DASHBOARD_RECONCILIATION_DEGRADED " + json.dumps({
         "customers": dashboard["customersCount"], "catalogue": dashboard["productsCount"],
         "pending": dashboard["pendingInvoicesCount"], "monthly_sales": dashboard["monthlySales"],
@@ -149,6 +193,9 @@ def main():
         "catalogue_count_from_owning_source": d_products["catalogue"] == m_products["catalogue"] == 1,
         "pending_count_after_invoice": d2["pending"] == m2["pending"] == 1,
         "pending_count_after_payment": d3["pending"] == m3["pending"] == 0,
+        "collected_only_after_registered_payment":
+            all(sample["collected"] == 0 and sample["paid_undated"] == 0 for sample in (d0, d1, d_products, d2))
+            and d3["collected"] == AMOUNT and d3["paid_undated"] == 0,
         "monthly_sales_explicitly_unavailable": all(
             sample["monthly_sales"] is None for sample in (d0, d1, d_products, d2, d3)
         ),
@@ -158,6 +205,7 @@ def main():
         {"status": result, "checks": findings}, sort_keys=True,
     ), flush=True)
     assert result == "MATCHED", "An authoritative dashboard KPI did not reconcile"
+    check_collections_boundaries(token, invoice, customer)
     check_billing_unavailable(token)
 
 

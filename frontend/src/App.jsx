@@ -132,15 +132,16 @@ function App() {
   const filteredInvoices = invoices.filter((invoice) => {
     const query = invoiceSearch.toLowerCase().trim();
     const matchesQuery = !query || invoice.customerName.toLowerCase().includes(query) || invoice.number?.toLowerCase().includes(query);
-    const matchesStatus = invoiceStatusFilter === 'Todos' || invoice.paymentStatus === invoiceStatusFilter;
+    const matchesStatus = invoiceStatusFilter === 'Todos' || invoice.collectionStatus === invoiceStatusFilter;
     return matchesQuery && matchesStatus;
   });
 
+  const collectedAmount = dashboard?.collectedThisMonth;
   const collections = invoices.filter((invoice) => invoice.paymentStatus !== 'Pagada');
   const filteredCollections = collections.filter((item) => {
     const query = collectionSearch.toLowerCase().trim();
-    const matchesQuery = !query || item.customerName.toLowerCase().includes(query) || item.number?.toLowerCase().includes(query);
-    const matchesStatus = collectionStatusFilter === 'Todos' || item.paymentStatus === collectionStatusFilter;
+    const matchesQuery = !query || (item.customerName || '').toLowerCase().includes(query) || item.number?.toLowerCase().includes(query);
+    const matchesStatus = collectionStatusFilter === 'Todos' || item.collectionStatus === collectionStatusFilter;
     return matchesQuery && matchesStatus;
   });
 
@@ -169,11 +170,13 @@ function App() {
       subtitle: 'Requieren seguimiento',
     },
     {
-      label: 'Venta mensual',
-      value: typeof dashboard?.monthlySales === 'number'
-        ? `${dashboard.monthlySales.toLocaleString('es-CL')}` : 'No disponible',
+      label: 'Cobrado este mes',
+      value: Number.isFinite(collectedAmount)
+        ? `${collectedAmount.toLocaleString('es-CL', { maximumFractionDigits: 4 })}` : 'No disponible',
       tone: '#7c3aed',
-      subtitle: dashboard?.monthlySales == null ? 'Indicador mensual aún no definido' : 'Indicador de desempeño',
+      subtitle: !Number.isFinite(collectedAmount) ? 'Facturación no informó el total'
+        : `Facturas pagadas con registro de pago · Hora de Chile${dashboard.paidWithoutRegisteredDate > 0
+          ? ` · Sin fecha: ${dashboard.paidWithoutRegisteredDate} fuera del cálculo` : ''}`,
     },
   ];
 
@@ -335,6 +338,19 @@ function App() {
       .then((response) => response.ok ? response.json() : {})
       .then((data) => { if (current) setDashboard(data ?? {}); })
       .catch(() => { if (current) setDashboard({}); });
+    return () => { current = false; };
+  }, [token, activeView]);
+
+  useEffect(() => {
+    if (!token || activeView !== 'collections') return;
+    let current = true;
+    const revision = invoiceRevision.current;
+    fetchWithAuth('/api/invoices')
+      .then((response) => response?.ok ? response.json() : null)
+      .then((data) => {
+        if (current && revision === invoiceRevision.current && Array.isArray(data)) setInvoices(data);
+      })
+      .catch(() => { /* Keep the last visible list on a temporary network failure. */ });
     return () => { current = false; };
   }, [token, activeView]);
 
@@ -733,6 +749,7 @@ function App() {
 
       if (response?.ok) {
         const updated = await response.json();
+        invoiceRevision.current += 1;
         setInvoices((current) => current.map((invoice) => (invoice.id === updated.id ? updated : invoice)));
         setPaymentStatusMap((current) => ({ ...current, [updated.id]: updated.paymentStatus }));
         setFeedback(`Estado de pago actualizado: ${updated.paymentStatus}`);
@@ -1525,7 +1542,7 @@ function App() {
                       </thead>
                       <tbody>
                         {filteredInvoices.map((invoice) => {
-                          const isOverdue = invoice.paymentStatus !== 'Pagada' && new Date(invoice.dueDate.split('/').reverse().join('-')) < new Date();
+                          const isOverdue = invoice.collectionStatus === 'Vencida';
                           return editingInvoiceId === invoice.id ? (
                             <tr key={invoice.id} style={{ borderTop: '1px solid rgba(148, 163, 184, 0.12)' }}>
                               <td colSpan="6" style={{ padding: '0.85rem 1rem' }}>
@@ -1547,7 +1564,7 @@ function App() {
                               <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>{invoice.number}</td>
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{invoice.customerName}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
-                                <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: invoice.paymentStatus === 'Pagada' ? '#dcfce7' : '#fef3c7', color: invoice.paymentStatus === 'Pagada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.paymentStatus}</span>
+                                <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: invoice.paymentStatus === 'Pagada' ? '#dcfce7' : '#fef3c7', color: invoice.paymentStatus === 'Pagada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.collectionStatus || invoice.paymentStatus}</span>
                               </td>
                               <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate}</td>
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL')}</td>
@@ -1591,6 +1608,7 @@ function App() {
                         style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
                       />
                       <select
+                        aria-label="Estado de cobranza"
                         value={collectionStatusFilter}
                         onChange={(event) => setCollectionStatusFilter(event.target.value)}
                         style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}
@@ -1598,6 +1616,7 @@ function App() {
                         <option value="Todos">Todos</option>
                         <option value="Pendiente">Pendiente</option>
                         <option value="Vencida">Vencida</option>
+                        <option value="Sin vencimiento válido">Sin vencimiento válido</option>
                       </select>
                     </div>
                   </div>
@@ -1625,18 +1644,18 @@ function App() {
                       </thead>
                       <tbody>
                         {filteredCollections.map((invoice) => {
-                          const isOverdue = invoice.paymentStatus !== 'Pagada' && new Date(invoice.dueDate.split('/').reverse().join('-')) < new Date();
+                          const isOverdue = invoice.collectionStatus === 'Vencida';
                           return (
                             <tr key={invoice.id} style={{ borderTop: '1px solid rgba(148, 163, 184, 0.12)' }}>
                               <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>{invoice.number}</td>
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{invoice.customerName}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
-                                <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: invoice.paymentStatus === 'Pagada' ? '#dcfce7' : '#fee2e2', color: invoice.paymentStatus === 'Pagada' ? '#166534' : '#b91c1c', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.paymentStatus}</span>
+                                <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: isOverdue ? '#fee2e2' : '#fef3c7', color: isOverdue ? '#b91c1c' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.collectionStatus || 'Sin vencimiento válido'}</span>
                               </td>
-                              <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate}</td>
+                              <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate || 'Sin fecha'}</td>
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL')}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
-                                <button onClick={() => handleUpdatePaymentStatus(invoice.id, 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>Marcar pagada</button>
+                                {isAdmin && <button onClick={() => handleUpdatePaymentStatus(invoice.id, 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>Marcar pagada</button>}
                               </td>
                             </tr>
                           );

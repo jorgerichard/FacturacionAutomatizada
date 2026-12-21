@@ -1,5 +1,6 @@
 package com.businessflow.billing.controller;
 
+import com.businessflow.billing.dto.CollectionsSummary;
 import com.businessflow.billing.dto.InvoiceCreateRequest;
 import com.businessflow.billing.dto.InvoiceResponse;
 import com.businessflow.billing.dto.InvoiceStatusUpdateRequest;
@@ -41,6 +42,11 @@ public class InvoiceController {
     @GetMapping("/pending-count")
     public Map<String, Long> countPendingInvoices() {
         return Map.of("count", invoiceService.countPendingInvoices());
+    }
+
+    @GetMapping("/collections-summary")
+    public CollectionsSummary collectionsSummary() {
+        return invoiceService.collectionsSummary();
     }
 
     @GetMapping("/{id}")

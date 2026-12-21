@@ -17,6 +17,15 @@ public interface InvoiceRepository extends JpaRepository<InvoiceEntity, Long> {
             + "or invoice.paymentStatus <> 'Pagada'")
     long countUnpaid();
 
+    @Query("""
+            select count(invoice) from InvoiceEntity invoice
+            where invoice.paymentStatus = 'Pagada' and not exists (
+                select event.invoiceId from PaymentReceiptEvent event
+                where event.invoiceId = invoice.id and event.confirmedAt is not null
+            )
+            """)
+    long countPaidWithoutRegisteredDate();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select invoice from InvoiceEntity invoice where invoice.id = :id")
     Optional<InvoiceEntity> findByIdForPaymentUpdate(@Param("id") Long id);

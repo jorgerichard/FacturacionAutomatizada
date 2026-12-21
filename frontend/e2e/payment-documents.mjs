@@ -61,9 +61,11 @@ async function runNavigationSmoke(page, nav, token) {
   const summary = await api('/dashboard', { token });
   const productsCard = page.locator('article').filter({ has: page.getByText('Productos en catálogo', { exact: true }) });
   await productsCard.getByText(String(summary.productsCount), { exact: true }).waitFor();
-  const monthlyCard = page.locator('article').filter({ has: page.getByText('Venta mensual', { exact: true }) });
-  assert.equal(summary.monthlySales, null, 'An undefined monthly KPI must not be represented as zero');
-  await monthlyCard.getByText('No disponible', { exact: true }).waitFor();
+  const monthlyCard = page.locator('article').filter({ has: page.getByText('Cobrado este mes', { exact: true }) });
+  assert.equal(summary.monthlySales, null, 'Sales and confirmed payments are not the same KPI');
+  assert.ok(Number.isFinite(summary.collectedThisMonth), 'The collected KPI must be reachable');
+  const formatCollected = amount => '$' + amount.toLocaleString('es-CL', { maximumFractionDigits: 4 });
+  await monthlyCard.getByText(formatCollected(summary.collectedThisMonth), { exact: true }).waitFor();
   await page.getByRole('heading', { name: 'Clientes recientes' }).waitFor();
   await page.getByRole('heading', { name: 'Últimas facturas' }).waitFor();
   console.log('QA_NAV PASS Resumen: rendered dashboard card matches the live API');
@@ -102,8 +104,8 @@ async function runNavigationSmoke(page, nav, token) {
   assert.ok(Number.isInteger(summary.customersCount), 'The live customer counter was unavailable');
   const customerCard = page.locator('article').filter({ has: page.getByText('Clientes activos', { exact: true }) });
   await customerCard.getByText(String(summary.customersCount + 1), { exact: true }).waitFor();
-  await monthlyCard.getByText('No disponible', { exact: true }).waitFor();
-  console.log('QA_DASHBOARD PASS customer KPI refreshes after creation; unavailable monthly KPI is explicit');
+  await monthlyCard.getByText(formatCollected(summary.collectedThisMonth), { exact: true }).waitFor();
+  console.log('QA_DASHBOARD PASS customer KPI refreshes; creating a customer leaves collections unchanged');
 
   await open('Productos');
   await page.getByRole('heading', { name: 'Catálogo de productos' }).waitFor();
@@ -179,6 +181,32 @@ async function runNavigationSmoke(page, nav, token) {
   await page.getByRole('combobox').selectOption('Entregada');
   await rowWith(page, f.salesCustomer).waitFor({ state: 'hidden' });
   console.log('QA_NAV PASS Ventas: draft order via backend and status filter');
+}
+
+async function assertOverdueFilter(page, invoice) {
+  assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.env.COMPOSE_PROJECT_NAME, 'businessflow-documents-ci');
+  assert.ok(Number.isSafeInteger(invoice.id) && invoice.id > 0);
+  const fixture = spawnSync('docker', ['compose', 'exec', '-T', '-e', 'MYSQL_PWD', 'mysql',
+    'mysql', '-h', '127.0.0.1', '-uroot', 'billing_db'], {
+    cwd: new URL('../../', import.meta.url),
+    env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
+    input: "UPDATE billing_invoices SET due_date = '01/01/2020' WHERE id = " + invoice.id + ";\n",
+    encoding: 'utf8', timeout: 15_000,
+  });
+  assert.ifError(fixture.error);
+  assert.equal(fixture.status, 0, 'Could not set overdue date in isolated MySQL');
+  await page.reload();
+  await page.getByRole('navigation').getByRole('button', { name: /Cobranzas/ }).click();
+  await page.getByPlaceholder('Buscar por cliente o factura').fill(invoice.number);
+  const filter = page.getByRole('combobox', { name: 'Estado de cobranza', exact: true });
+  const row = rowWith(page, invoice.number);
+  await filter.selectOption('Vencida');
+  await row.getByRole('cell', { name: 'Vencida', exact: true }).waitFor();
+  await filter.selectOption('Pendiente');
+  await row.waitFor({ state: 'hidden' });
+  await filter.selectOption('Todos');
+  console.log('QA_COLLECTIONS PASS real overdue fixture appears only in the correct filter');
 }
 
 async function assertCollections(page, nav, invoice, paid) {
@@ -813,13 +841,24 @@ try {
   assert.equal(invoice.paymentStatus, 'Pendiente');
   if (navigationSmoke) {
     await assertCollections(page, nav, invoice, false);
+    await assertOverdueFilter(page, invoice);
     await nav.getByRole('button', { name: /Facturas/ }).click();
   }
+  const dashboardBeforePayment = navigationSmoke ? await api('/dashboard', { token }) : null;
   const invoiceRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: invoice.number, exact: true }) });
   await invoiceRow.getByRole('button', { name: 'Marcar pagada', exact: true }).click();
   await invoiceRow.getByRole('cell', { name: 'Pagada', exact: true }).waitFor();
   await saveEvidence(page, 'factura-pagada.png');
-  if (navigationSmoke) await assertCollections(page, nav, invoice, true);
+  if (navigationSmoke) {
+    await assertCollections(page, nav, invoice, true);
+    const after = await api('/dashboard', { token });
+    assert.equal(after.collectedThisMonth, dashboardBeforePayment.collectedThisMonth + invoice.total);
+    await nav.getByRole('button', { name: /Resumen/ }).click();
+    const card = page.locator('article').filter({ has: page.getByText('Cobrado este mes', { exact: true }) });
+    const amountLabel = '$' + after.collectedThisMonth.toLocaleString('es-CL', { maximumFractionDigits: 4 });
+    await card.getByText(amountLabel, { exact: true }).waitFor();
+    console.log('QA_COLLECTIONS PASS browser payment reconciles with the monthly collected card');
+  }
   assert.equal((await captured()).length, 0, 'Paying the invoice sent an automatic message');
 
   // Do not reload or open a second tab: the receipt must appear in the running app.

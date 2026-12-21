@@ -1,5 +1,6 @@
 package com.businessflow.billing.service;
 
+import com.businessflow.billing.dto.CollectionsSummary;
 import com.businessflow.billing.dto.InvoiceCreateRequest;
 import com.businessflow.billing.dto.InvoiceResponse;
 import com.businessflow.billing.dto.InvoiceStatusUpdateRequest;
@@ -22,13 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.Instant;
 import java.util.List;
 
 @Service
 public class InvoiceService {
 
-    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final InvoiceRepository invoiceRepository;
     private final InvoiceSequenceRepository invoiceSequenceRepository;
     private final InvoiceEventPublisher invoiceEventPublisher;
@@ -55,7 +55,17 @@ public class InvoiceService {
     }
 
     public List<InvoiceResponse> listInvoices() {
-        return invoiceRepository.findAll().stream().map(this::toResponse).toList();
+        LocalDate today = CollectionsCalendar.day(Instant.now());
+        return invoiceRepository.findAll().stream().map(row -> toResponse(row, today)).toList();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public CollectionsSummary collectionsSummary() {
+        var bounds = CollectionsCalendar.month(Instant.now());
+        // Use the amount captured by the first explicit payment, not the editable invoice total.
+        BigDecimal total = paymentReceiptEvents.findCollectedTotals(bounds.from(), bounds.until())
+                .stream().map(BigDecimal::valueOf).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new CollectionsSummary(total, invoiceRepository.countPaidWithoutRegisteredDate());
     }
 
     public InvoiceResponse getInvoice(Long id) {
@@ -118,7 +128,7 @@ public class InvoiceService {
         invoiceSequenceRepository.save(sequence);
         String number = String.format("FAC-%05d", nextNumber);
         InvoiceEntity entity = new InvoiceEntity(customer.id(), customer.name(), number,
-                "Pendiente", total, "Pendiente", LocalDate.now().plusDays(15).format(DATE_FORMAT));
+                "Pendiente", total, "Pendiente", CollectionsCalendar.day(Instant.now()).plusDays(15).format(CollectionsCalendar.DUE_FORMAT));
         if (saleId != null) entity.linkToSaleOrder(saleId);
         return invoiceRepository.save(entity);
     }
@@ -133,7 +143,7 @@ public class InvoiceService {
         entity.setCustomerId(customer.id());
         entity.setCustomerName(customer.name());
         entity.setTotal(request.total());
-        entity.setDueDate(LocalDate.now().plusDays(15).format(DATE_FORMAT));
+        entity.setDueDate(CollectionsCalendar.day(Instant.now()).plusDays(15).format(CollectionsCalendar.DUE_FORMAT));
         return toResponse(invoiceRepository.save(entity));
     }
 
@@ -196,6 +206,10 @@ public class InvoiceService {
     }
 
     private InvoiceResponse toResponse(InvoiceEntity entity) {
+        return toResponse(entity, CollectionsCalendar.day(Instant.now()));
+    }
+
+    private InvoiceResponse toResponse(InvoiceEntity entity, LocalDate today) {
         return new InvoiceResponse(
                 entity.getId(),
                 entity.getCustomerId(),
@@ -205,7 +219,8 @@ public class InvoiceService {
                 entity.getTotal(),
                 entity.getPaymentStatus(),
                 entity.getDueDate(),
-                entity.getSaleOrderId()
+                entity.getSaleOrderId(),
+                CollectionsCalendar.status(entity.getPaymentStatus(), entity.getDueDate(), today)
         );
     }
 }
