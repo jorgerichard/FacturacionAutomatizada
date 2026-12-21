@@ -86,6 +86,12 @@ public class InvoiceService {
             throw new SourceRejected(HttpStatus.CONFLICT, "El total confirmado no puede representarse sin pérdida en Facturación.");
         }
         var customer = customerIntegrationClient.findById(customerId);
+        // A claim survives timeouts/rollbacks in Billing and never releases automatically.
+        // Validate the canonical amount and customer before claiming the row.
+        var reservedSale = salesSource.reserveForInvoice(saleId, customer.id(), authorization);
+        if (reservedSale.total().compareTo(sale.total()) != 0) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "El importe reservado no coincide con la venta inicial.");
+        }
         // Serialize allocation and recheck after the lock; the unique database key is a second guard.
         var sequence = lockInvoiceSequence();
         available = invoiceRepository.findBySaleOrderId(saleId);

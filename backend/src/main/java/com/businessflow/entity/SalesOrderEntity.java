@@ -7,6 +7,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "sales_order_entity")
@@ -42,6 +43,18 @@ public class SalesOrderEntity {
     @Column(name = "inventory_applied", nullable = false)
     private boolean inventoryApplied;
 
+    @Column(name = "cancellation_guard_enabled", nullable = false)
+    private boolean cancellationGuardEnabled;
+
+    @Column(name = "stock_item_id")
+    private Long stockItemId;
+
+    @Column(name = "invoice_reserved_customer_id")
+    private Long invoiceReservedCustomerId;
+
+    @Column(name = "invoice_reserved_at")
+    private LocalDateTime invoiceReservedAt;
+
     protected SalesOrderEntity() { }
 
     public SalesOrderEntity(String customerName, Long productId, String productName, String productSku,
@@ -54,6 +67,7 @@ public class SalesOrderEntity {
         this.unitPrice = unitPrice;
         this.total = total;
         this.status = status;
+        this.cancellationGuardEnabled = true;
     }
 
     public Long getId() { return id; }
@@ -67,8 +81,22 @@ public class SalesOrderEntity {
     public String getStatus() { return status; }
     public boolean isInventoryApplied() { return inventoryApplied; }
 
-    public void markConfirmedWithInventory() {
+    public boolean isCancellationGuardEnabled() { return cancellationGuardEnabled; }
+    public Long getStockItemId() { return stockItemId; }
+    public Long getInvoiceReservedCustomerId() { return invoiceReservedCustomerId; }
+
+    public void markConfirmedWithInventory(Long itemId) {
         status = "Confirmada";
         inventoryApplied = true;
+        stockItemId = itemId;
+    }
+
+    public void reserveInvoiceCustomer(Long customerId, LocalDateTime reservedAt) {
+        invoiceReservedCustomerId = customerId;
+        invoiceReservedAt = reservedAt;
+    }
+
+    public void markCancelled() {
+        status = "Anulada";
     }
 }

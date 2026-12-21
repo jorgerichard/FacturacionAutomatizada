@@ -1,6 +1,13 @@
 package com.businessflow.controller;
 
 import com.businessflow.entity.SalesOrderEntity;
+import com.businessflow.entity.SalesOrderCancellationEntity;
+import com.businessflow.repository.SalesOrderCancellationRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.security.Principal;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import com.businessflow.repository.ProductRepository;
 import com.businessflow.repository.SalesOrderRepository;
 import java.math.BigDecimal;
@@ -31,13 +38,15 @@ public class SalesOrderController {
     private final ProductRepository products;
     private final InventoryService inventory;
     private final SalesAuditOutbox audit;
+    private final SalesOrderCancellationRepository cancellations;
 
     public SalesOrderController(SalesOrderRepository orders, ProductRepository products, InventoryService inventory,
-                                SalesAuditOutbox audit) {
+                                SalesAuditOutbox audit, SalesOrderCancellationRepository cancellations) {
         this.orders = orders;
         this.products = products;
         this.inventory = inventory;
         this.audit = audit;
+        this.cancellations = cancellations;
     }
 
     @GetMapping
@@ -101,10 +110,72 @@ public class SalesOrderController {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "La orden no es un borrador. Las órdenes históricas no descuentan stock retroactivamente.");
         }
-        inventory.deductForConfirmedSale(order.getProductSku(), order.getQuantity());
-        order.markConfirmedWithInventory();
+        Long stockItemId = inventory.deductForConfirmedSale(order.getProductSku(), order.getQuantity());
+        order.markConfirmedWithInventory(stockItemId);
         audit.recordConfirmation(order);
         return Order.from(order);
+    }
+
+    @PostMapping("/{id}/cancel")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Cancellation cancel(@PathVariable Long id, @RequestBody CancellationRequest request, Principal principal) {
+        var flag = request.confirmed();
+        String reason = request.reason() == null ? "" : request.reason().trim();
+        if (flag == null || !flag.isBoolean() || !flag.booleanValue() || reason.isBlank() || reason.length() > 255) {
+            throw badRequest("Confirma la anulación total e ingresa un motivo de hasta 255 caracteres.");
+        }
+        String actor = principal == null ? "" : principal.getName();
+        if (actor.isBlank() || actor.length() > 255) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No se pudo verificar al administrador.");
+        }
+
+        var order = orders.lockById(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la orden."));
+        var previous = cancellations.findById(id);
+        if (previous.isPresent()) {
+            if (!reason.equals(previous.get().getReason())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta orden ya tiene una anulación registrada con otro motivo.");
+            }
+            return Cancellation.from(order, previous.get());
+        }
+        if (order.getInvoiceReservedCustomerId() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "La orden está facturada o tiene una emisión reservada. No se puede anular aquí.");
+        }
+
+        int restored = 0;
+        if ("Confirmada".equals(order.getStatus()) && order.isInventoryApplied()
+                && order.isCancellationGuardEnabled() && order.getStockItemId() != null) {
+            inventory.restoreFromCancelledSale(order.getProductSku(), order.getStockItemId(), order.getQuantity());
+            restored = order.getQuantity();
+        } else if (!"Borrador".equals(order.getStatus()) || order.isInventoryApplied()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No se puede anular una orden histórica sin verificar su stock y facturación.");
+        }
+        order.markCancelled();
+        var saved = cancellations.save(new SalesOrderCancellationEntity(order.getId(), reason, actor,
+                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS), restored > 0 ? order.getProductSku() : null,
+                restored > 0 ? order.getStockItemId() : null, restored));
+        return Cancellation.from(order, saved);
+    }
+
+    @GetMapping("/{id}/cancellation")
+    @Transactional(readOnly = true)
+    public Cancellation cancellation(@PathVariable Long id) {
+        var order = orders.findById(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la orden."));
+        var record = cancellations.findById(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "La orden no tiene una anulación registrada."));
+        return Cancellation.from(order, record);
+    }
+
+    public record CancellationRequest(String reason, JsonNode confirmed) { }
+
+    public record Cancellation(Order order, String reason, String actor, String cancelledAt, int restoredQuantity) {
+        static Cancellation from(SalesOrderEntity order, SalesOrderCancellationEntity record) {
+            return new Cancellation(Order.from(order), record.getReason(), record.getActor(),
+                    record.getCancelledAt().toInstant(ZoneOffset.UTC).toString(), record.getRestoredQuantity());
+        }
     }
 
     @ExceptionHandler(InventoryService.MovementRejected.class)
@@ -123,10 +194,14 @@ public class SalesOrderController {
 
     public record Create(String customerName, BigDecimal productId, BigDecimal quantity, String status) { }
     public record Order(Long id, String customer, Long productId, String product, String sku,
-                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied) {
+                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied, boolean cancellationEligible, boolean invoiceReserved) {
         static Order from(SalesOrderEntity e) {
             return new Order(e.getId(), e.getCustomerName(), e.getProductId(), e.getProductName(),
-                    e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus(), e.isInventoryApplied());
+                    e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus(), e.isInventoryApplied(),
+                    e.getInvoiceReservedCustomerId() == null && (("Borrador".equals(e.getStatus()) && !e.isInventoryApplied())
+                            || ("Confirmada".equals(e.getStatus()) && e.isCancellationGuardEnabled()
+                            && e.isInventoryApplied() && e.getStockItemId() != null)),
+                    e.getInvoiceReservedCustomerId() != null);
         }
     }
 }

@@ -69,6 +69,8 @@ class InvoiceServiceTest {
     void saleIssuanceUsesTheCanonicalAmountAndCustomerAndNeverPublishesOrPays() {
         when(salesSource.requireConfirmed(18L, "Bearer session"))
                 .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true, new BigDecimal("24.5678")));
+        when(salesSource.reserveForInvoice(18L, 7L, "Bearer session"))
+                .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true, new BigDecimal("24.5678")));
         var sequence = new InvoiceSequenceEntity("invoice", 12L);
         when(sequenceRepository.findByNameForUpdate("invoice")).thenReturn(Optional.of(sequence));
         var result = invoiceService.issueFromSale(18L, 7L, "Bearer session");

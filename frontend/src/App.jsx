@@ -49,6 +49,11 @@ function App() {
   const ordersRevision = useRef(0);
   const orderConfirmationInFlight = useRef(false);
   const [confirmingOrder, setConfirmingOrder] = useState(null);
+  const [cancellingSaleId, setCancellingSaleId] = useState(null);
+  const [saleCancelReason, setSaleCancelReason] = useState('');
+  const [savingCancellation, setSavingCancellation] = useState(false);
+  const cancellationInFlight = useRef(false);
+  const [saleCancellation, setSaleCancellation] = useState(null);
   const [invoiceSaleId, setInvoiceSaleId] = useState(null);
   const [saleInvoiceCustomerId, setSaleInvoiceCustomerId] = useState('');
   const [issuingSaleInvoice, setIssuingSaleInvoice] = useState(false);
@@ -431,6 +436,9 @@ function App() {
     setInvoices([]);
     setInvoiceSaleId(null);
     setSaleInvoiceCustomerId('');
+    setCancellingSaleId(null);
+    setSaleCancelReason('');
+    setSaleCancellation(null);
     setInventory([]);
     ordersRevision.current += 1;
     inventoryRevision.current += 1;
@@ -559,6 +567,63 @@ function App() {
     } finally {
       orderConfirmationInFlight.current = false;
       setConfirmingOrder(null);
+    }
+  };
+
+  const handleCancelSale = async (event, order) => {
+    event.preventDefault();
+    const reason = saleCancelReason.trim();
+    if (!isAdmin || !order.cancellationEligible || cancellationInFlight.current || !reason || reason.length > 255) return;
+    cancellationInFlight.current = true;
+    setSavingCancellation(true);
+    setStatusError('');
+    setFeedback('');
+    try {
+      const response = await fetchWithAuth(`/api/sales-orders/${order.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, confirmed: true }),
+      });
+      if (!response?.ok) {
+        if (response?.status === 401 || response?.status === 403) return;
+        const problem = await response?.json().catch(() => null);
+        setStatusError(problem?.message || 'No se pudo confirmar la anulación. Recarga antes de reintentar.');
+        return;
+      }
+      const result = await response.json();
+      if (localStorage.getItem('bf-token') !== token) return;
+      ordersRevision.current += 1;
+      setOrders((current) => current.map((item) => item.id === result.order.id ? result.order : item));
+      setSaleCancellation(result);
+      setCancellingSaleId(null);
+      setSaleCancelReason('');
+      setFeedback(result.restoredQuantity > 0 ? 'Venta anulada y stock repuesto.' : 'Borrador anulado sin mover stock.');
+      if (result.restoredQuantity > 0) {
+        const stockRevision = ++inventoryRevision.current;
+        try {
+          const stockResponse = await fetchWithAuth('/api/inventory');
+          if (!stockResponse?.ok) throw new Error('Inventario no disponible');
+          const currentInventory = await stockResponse.json();
+          if (stockRevision === inventoryRevision.current) setInventory(currentInventory);
+        } catch {
+          setStatusError('La orden quedó anulada. Recarga para consultar el stock actualizado.');
+        }
+      }
+    } catch {
+      setStatusError('No se verificó la anulación. Recarga o reintenta con el mismo motivo.');
+    } finally {
+      cancellationInFlight.current = false;
+      setSavingCancellation(false);
+    }
+  };
+
+  const handleReadSaleCancellation = async (id) => {
+    if (!isAdmin) return;
+    try {
+      const response = await fetchWithAuth(`/api/sales-orders/${id}/cancellation`);
+      if (response?.ok && localStorage.getItem('bf-token') === token) setSaleCancellation(await response.json());
+    } catch (error) {
+      handleApiError(error);
     }
   };
 
@@ -1257,6 +1322,7 @@ function App() {
                         <option value="Confirmada">Confirmada</option>
                         <option value="Despachada">Despachada</option>
                         <option value="Entregada">Entregada</option>
+                        <option value="Anulada">Anulada</option>
                       </select>
                     </div>
                   </div>
@@ -1298,6 +1364,12 @@ function App() {
                     </div>
                     <span style={{ padding: '0.4rem 0.7rem', borderRadius: '999px', background: '#172b4d', color: '#a5b4fc', fontWeight: 700 }}>{filteredOrders.length} registros</span>
                   </div>
+                  {isAdmin && saleCancellation && <aside aria-label="Registro de anulación" style={{ padding: '1rem' }}>
+                    <p>Orden #{saleCancellation.order.id}. Motivo: {saleCancellation.reason}</p>
+                    <p>Unidades repuestas: {saleCancellation.restoredQuantity}</p>
+                    <p>Registrada: {saleCancellation.cancelledAt}</p>
+                    <button type="button" onClick={() => setSaleCancellation(null)}>Cerrar registro</button>
+                  </aside>
                   <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <thead style={{ background: '#0f172a' }}>
@@ -1310,6 +1382,7 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Estado</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Confirmación</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Factura interna</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Anulación</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1326,7 +1399,8 @@ function App() {
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: order.status === 'Entregada' ? '#dcfce7' : '#fef3c7', color: order.status === 'Entregada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{order.status}</span>
                             </td>
                             <td style={{ padding: '0.85rem 1rem' }}>
-                              {order.inventoryApplied ? 'Stock descontado' : order.status !== 'Borrador'
+                              {order.status === 'Anulada' ? (order.inventoryApplied ? 'Stock repuesto' : 'Sin movimiento de stock')
+                                : order.inventoryApplied ? 'Stock descontado' : order.status !== 'Borrador'
                                 ? 'Orden histórica: sin descuento automático'
                                 : isAdmin ? <button type="button" disabled={confirmingOrder !== null}
                                     onClick={() => handleConfirmOrder(order)}>
@@ -1359,6 +1433,30 @@ function App() {
                                         Emitir factura interna
                                       </button>
                                   : 'No emitida'}
+                            </td>
+                            <td style={{ padding: '0.85rem 1rem' }}>
+                              {isAdmin && order.status === 'Anulada'
+                                ? <button type="button" onClick={() => handleReadSaleCancellation(order.id)}>Ver registro de anulación</button>
+                                : isAdmin && order.cancellationEligible && !linkedInvoice
+                                  ? cancellingSaleId === order.id
+                                    ? <form onSubmit={(event) => handleCancelSale(event, order)}>
+                                        <label>Motivo de anulación
+                                          <textarea required maxLength={255} value={saleCancelReason} disabled={savingCancellation}
+                                            onChange={(event) => setSaleCancelReason(event.target.value)} />
+                                        </label>
+                                        <p>No incluyas datos personales. {order.inventoryApplied
+                                          ? 'Se repondrá todo el stock de la orden.' : 'El borrador no mueve stock.'}</p>
+                                        <button type="submit" disabled={savingCancellation || !saleCancelReason.trim()}>
+                                          Confirmar anulación total
+                                        </button>
+                                        <button type="button" disabled={savingCancellation}
+                                          onClick={() => { setCancellingSaleId(null); setSaleCancelReason(''); }}>Volver</button>
+                                      </form>
+                                    : <button type="button" disabled={savingCancellation}
+                                        onClick={() => { setCancellingSaleId(order.id); setSaleCancelReason(''); }}>
+                                        Anular venta
+                                      </button>
+                                  : linkedInvoice || order.invoiceReserved ? 'No disponible: facturada o reservada' : null}
                             </td>
                           </tr>
                           );

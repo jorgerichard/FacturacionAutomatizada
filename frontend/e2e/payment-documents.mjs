@@ -37,9 +37,10 @@ function prepareNavigationData() {
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
     input: "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA navegación', 'BF-QA-NAV-PROD', 1234.56);\n"
-      + "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA sin stock exacto', 'BF-QA-MISSING', 100), ('Producto QA ambiguo', 'BF-QA-DUP', 100);\n"
-      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200), ('Stock ventas QA', 'BF-QA-NAV-PROD', 20, 1234.56), ('Variante de caso QA', 'bf-qa-missing', 6, 100), ('Duplicado QA A', 'BF-QA-DUP', 5, 100), ('Duplicado QA B', 'BF-QA-DUP', 6, 100);\n"
-      + "INSERT INTO sales_order_entity (customer_name, product_id, product_name, product_sku, quantity, unit_price, total, status) SELECT 'Orden histórica QA', id, name, sku, 5, price, price * 5, 'Confirmada' FROM product_entity WHERE sku = 'BF-QA-NAV-PROD';\n",
+      + "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA sin stock exacto', 'BF-QA-MISSING', 100), ('Producto QA ambiguo', 'BF-QA-DUP', 100), ('Producto QA reposición', 'BF-QA-CANCEL-IDENTITY', 200);\n"
+      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200), ('Stock ventas QA', 'BF-QA-NAV-PROD', 20, 1234.56), ('Variante de caso QA', 'bf-qa-missing', 6, 100), ('Duplicado QA A', 'BF-QA-DUP', 5, 100), ('Duplicado QA B', 'BF-QA-DUP', 6, 100), ('Stock QA reposición', 'BF-QA-CANCEL-IDENTITY', 8, 200);\n"
+      + "INSERT INTO sales_order_entity (customer_name, product_id, product_name, product_sku, quantity, unit_price, total, status) SELECT 'Orden histórica QA', id, name, sku, 5, price, price * 5, 'Confirmada' FROM product_entity WHERE sku = 'BF-QA-NAV-PROD';\n"
+      + "INSERT INTO sales_order_entity (customer_name, product_id, product_name, product_sku, quantity, unit_price, total, status, inventory_applied) SELECT 'Confirmada anterior QA', id, name, sku, 1, price, price, 'Confirmada', TRUE FROM product_entity WHERE sku = 'BF-QA-NAV-PROD';\n",
     encoding: 'utf8',
     timeout: 15_000,
   });
@@ -498,6 +499,168 @@ async function verifyInvoiceFromSale(browser, token, attempt, operatorToken, ope
   }, true);
 }
 
+async function verifyTotalSaleCancellation(browser, token, attempt, operatorToken) {
+  await withDiagnosticPage(browser, 'QA-SALE-CANCEL', async page => {
+    const fixture = smokeFixtures;
+    const products = await api('/products', { token });
+    const sku = fixture.sku;
+    const product = products.find(item => item.sku === sku);
+    const customer = (await api('/customers', { token })).find(item => item.name === fixture.updatedCustomer);
+    const stock = async (key = sku) => (await api('/inventory', { token })).find(item => item.sku === key)?.stock;
+    const allOrders = () => api('/sales-orders', { token });
+    const getOrder = async id => (await allOrders()).find(item => item.id === id);
+    const forSale = async id => (await api('/invoices', { token })).filter(item => item.saleOrderId === id);
+    const receiptIds = async () => (await api('/receipts', { token })).map(item => String(item.id)).sort();
+    const originalReceipts = await receiptIds();
+    const originalMessages = (await captured()).length;
+    const confirm = order => attempt('/sales-orders/' + order.id + '/confirm', token);
+    const invoice = order => attempt('/invoices/from-sale/' + order.id, token, { customerId: customer.id });
+    const cancelPath = order => '/sales-orders/' + order.id + '/cancel';
+    const reason = 'Anulación completa QA';
+    const body = { reason, confirmed: true };
+    const cancel = order => attempt(cancelPath(order), token, body);
+    const audit = order => api('/sales-orders/' + order.id + '/cancellation', { token });
+    const create = (customerName, quantity, productId = product.id) => api('/sales-orders', {
+      method: 'POST', token, data: { customerName, productId, quantity, status: 'Borrador' },
+    });
+    const sqlInLab = input => {
+      assert.equal(process.env.GITHUB_ACTIONS, 'true');
+      assert.equal(process.env.COMPOSE_PROJECT_NAME, 'businessflow-documents-ci');
+      assert.ok(process.env.MYSQL_ROOT_PASSWORD);
+      const executed = spawnSync('docker', ['compose', 'exec', '-T', '-e', 'MYSQL_PWD', 'mysql',
+        'mysql', '-h', '127.0.0.1', '-uroot', 'businessflow'], {
+        cwd: new URL('../../', import.meta.url),
+        env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
+        input, encoding: 'utf8', timeout: 15_000,
+      });
+      assert.ifError(executed.error);
+      assert.equal(executed.status, 0, 'Could not adapt synthetic stock fixture');
+    };
+    const claimInsideLab = order => {
+      assert.equal(process.env.GITHUB_ACTIONS, 'true');
+      assert.equal(process.env.COMPOSE_PROJECT_NAME, 'businessflow-documents-ci');
+      const request = JSON.stringify({ customerId: customer.id });
+      const cmd = spawnSync('docker', ['compose', 'exec', '-T', 'backend', 'curl', '-fsS', '--max-time', '5', '-K', '-'], {
+        cwd: new URL('../../', import.meta.url),
+        input: [
+          'url = ' + JSON.stringify('http://127.0.0.1:8085/internal/sales-orders/' + order.id + '/billing-reservation'),
+          'header = ' + JSON.stringify('Authorization: Bearer ' + token),
+          'header = "Content-Type: application/json"',
+          'data = ' + JSON.stringify(request),
+        ].join('\n') + '\n', encoding: 'utf8', timeout: 15_000,
+      });
+      assert.ifError(cmd.error);
+      assert.equal(cmd.status, 0, 'The private reservation request failed');
+      return JSON.parse(cmd.stdout);
+    };
+
+    const baseline = await stock();
+    const draft = await create('Borrador para anulación QA', 4);
+    assert.equal((await attempt(cancelPath(draft), undefined, body)).status, 401);
+    assert.equal((await attempt(cancelPath(draft), operatorToken, body)).status, 403);
+    for (const bad of [{ reason, confirmed: false }, { reason, confirmed: 'true' },
+      { reason: ' ', confirmed: true }, { reason: 'x'.repeat(256), confirmed: true }]) {
+      assert.equal((await attempt(cancelPath(draft), token, bad)).status, 400);
+    }
+    const draftCancelled = await cancel(draft);
+    assert.equal(draftCancelled.status, 200);
+    assert.deepEqual([(await audit(draft)).restoredQuantity, await stock()], [0, baseline]);
+    const deniedAudit = await fetch('http://127.0.0.1:8090/api/sales-orders/' + draft.id + '/cancellation',
+      { headers: { Authorization: 'Bearer ' + operatorToken }, signal: AbortSignal.timeout(8000) });
+    assert.equal(deniedAudit.status, 403);
+    const beforeGuard = (await allOrders()).find(item => item.customer === 'Confirmada anterior QA');
+    assert.equal(beforeGuard.inventoryApplied, true);
+    assert.equal(beforeGuard.cancellationEligible, false);
+    assert.equal((await cancel(beforeGuard)).status, 409);
+
+    const uiOrder = await create('Anulación por pantalla QA', 2);
+    assert.equal((await confirm(uiOrder)).status, 200);
+    assert.equal(await stock(), baseline - 2);
+    const openSales = () => page.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    await reloadDiagnosticPage(page);
+    await openSales();
+    const row = rowWith(page, uiOrder.customer);
+    await row.getByRole('button', { name: 'Anular venta', exact: true }).click();
+    await row.getByLabel('Motivo de anulación').fill(reason);
+    const [cancelled] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api' + cancelPath(uiOrder)) && r.request().method() === 'POST'),
+      row.getByRole('button', { name: 'Confirmar anulación total' }).click(),
+    ]);
+    assert.ok(cancelled.ok());
+    await row.getByRole('cell', { name: 'Anulada', exact: true }).waitFor();
+    await row.getByText('Stock repuesto', { exact: true }).waitFor();
+    assert.equal(await stock(), baseline);
+    const actualAudit = await audit(uiOrder);
+    assert.deepEqual([actualAudit.order.id, actualAudit.reason, actualAudit.actor, actualAudit.restoredQuantity],
+      [uiOrder.id, reason, username, 2]);
+    assert.ok(actualAudit.cancelledAt.endsWith('Z'));
+    assert.equal((await invoice(uiOrder)).status, 409);
+    assert.equal((await forSale(uiOrder.id)).length, 0);
+    await page.getByRole('navigation').getByRole('button', { name: /Inventario/ }).click();
+    await rowWith(page, sku).getByRole('cell', { name: String(baseline), exact: true }).waitFor();
+    await reloadDiagnosticPage(page);
+    await openSales();
+    await row.getByRole('button', { name: 'Ver registro de anulación' }).click();
+    await page.locator('aside[aria-label="Registro de anulación"]').getByText('Unidades repuestas: 2').waitFor();
+    assert.deepEqual(await audit(uiOrder), actualAudit);
+
+    const repeats = await create('Anulación concurrente QA', 3);
+    assert.equal((await confirm(repeats)).status, 200);
+    assert.equal(await stock(), baseline - 3);
+    const duplicated = await Promise.all(Array.from({ length: 4 }, () => cancel(repeats)));
+    assert.deepEqual(duplicated.map(result => result.status), [200, 200, 200, 200]);
+    const persistedAudit = await audit(repeats);
+    for (const replay of duplicated) assert.deepEqual(await replay.json(), persistedAudit);
+    assert.equal(await stock(), baseline);
+    assert.equal((await attempt(cancelPath(repeats), token, { reason: 'Distinto', confirmed: true })).status, 409);
+    assert.equal((await audit(repeats)).reason, reason);
+
+    const unmapped = products.find(item => item.sku === 'BF-QA-CANCEL-IDENTITY');
+    const itemLost = await create('SKU original ausente QA', 1, unmapped.id);
+    assert.equal((await confirm(itemLost)).status, 200);
+    sqlInLab("UPDATE inventory_item_entity SET sku = 'BF-QA-CANCEL-OLD' WHERE sku = 'BF-QA-CANCEL-IDENTITY';");
+    assert.equal((await cancel(itemLost)).status, 404);
+    sqlInLab("INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Reemplazo QA', 'BF-QA-CANCEL-IDENTITY', 99, 200);");
+    assert.equal((await cancel(itemLost)).status, 409);
+    assert.deepEqual([(await getOrder(itemLost.id)).status, await stock('BF-QA-CANCEL-IDENTITY'), await stock('BF-QA-CANCEL-OLD')],
+      ['Confirmada', 99, 7]);
+
+    const reserved = await create('Reserva incierta QA', 1);
+    assert.equal((await confirm(reserved)).status, 200);
+    assert.equal(claimInsideLab(reserved).id, reserved.id);
+    assert.equal((await forSale(reserved.id)).length, 0);
+    assert.equal((await cancel(reserved)).status, 409);
+    assert.equal(await stock(), baseline - 1);
+    const claimedInvoice = await invoice(reserved);
+    assert.equal(claimedInvoice.status, 201);
+    const replayInvoice = await invoice(reserved);
+    assert.equal(replayInvoice.status, 200);
+    assert.equal((await replayInvoice.json()).id, (await claimedInvoice.json()).id);
+    assert.equal((await cancel(reserved)).status, 409);
+    assert.equal(await stock(), baseline - 1);
+
+    const racing = await create('Carrera facturar o anular QA', 2);
+    assert.equal((await confirm(racing)).status, 200);
+    const [raceCancel, raceInvoice] = await Promise.all([cancel(racing), invoice(racing)]);
+    if (raceCancel.status === 200) {
+      assert.equal(raceInvoice.status, 409);
+      assert.equal(await stock(), baseline - 1);
+      assert.equal((await forSale(racing.id)).length, 0);
+      assert.equal((await audit(racing)).restoredQuantity, 2);
+    } else {
+      assert.equal(raceCancel.status, 409);
+      assert.equal(raceInvoice.status, 201);
+      assert.equal(await stock(), baseline - 3);
+      assert.equal((await forSale(racing.id)).length, 1);
+      assert.equal((await getOrder(racing.id)).status, 'Confirmada');
+    }
+    assert.deepEqual(await receiptIds(), originalReceipts);
+    assert.equal((await captured()).length, originalMessages);
+    console.log('QA_SALE_CANCEL PASS draft_zero=true precise_restore=true concurrent_replay=true historical_rejected=true missing_or_replaced_stock_rejected=true cancellation_first=true reservation_without_invoice_blocks_cancellation=true race_winner='
+      + (raceCancel.status === 200 ? 'cancellation' : 'invoicing') + ' stock_audit_reload=true no_receipts_or_email=true');
+  }, true);
+}
+
 async function retry(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   let lastFailure;
@@ -707,6 +870,7 @@ try {
     await verifySalesOrder(browser, token, attempt, operatorToken);
     await verifySalesStockDeduction(browser, token, attempt, operatorToken, operatorPage);
     await verifyInvoiceFromSale(browser, token, attempt, operatorToken, operatorPage);
+    await verifyTotalSaleCancellation(browser, token, attempt, operatorToken);
     await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
     await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
     assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);

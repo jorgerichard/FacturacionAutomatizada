@@ -47,18 +47,26 @@ public class InventoryService {
             throw new MovementRejected(HttpStatus.BAD_REQUEST, "Ingresa una cantidad entera mayor que cero.");
         }
 
-        return applyMovement(request.sku().trim(), "IN".equals(request.type()), request.quantity().intValue());
+        return applyMovement(request.sku().trim(), "IN".equals(request.type()), request.quantity().intValue(), null);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void deductForConfirmedSale(String sku, int quantity) {
+    public Long deductForConfirmedSale(String sku, int quantity) {
         if (sku == null || sku.isBlank() || sku.length() > 255 || quantity <= 0) {
             throw new MovementRejected(HttpStatus.CONFLICT, "La orden no tiene SKU o cantidad válidos para descontar stock.");
         }
-        applyMovement(sku, false, quantity);
+        return applyMovement(sku, false, quantity, null).id();
     }
 
-    private InventoryItemResponse applyMovement(String sku, boolean incoming, int quantity) {
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void restoreFromCancelledSale(String sku, Long itemId, int quantity) {
+        if (sku == null || sku.isBlank() || sku.length() > 255 || itemId == null || quantity <= 0) {
+            throw new MovementRejected(HttpStatus.CONFLICT, "No existe un descuento verificable para reponer esta orden.");
+        }
+        applyMovement(sku, true, quantity, itemId);
+    }
+
+    private InventoryItemResponse applyMovement(String sku, boolean incoming, int quantity, Long expectedItemId) {
         // The database collation can be case-insensitive. Keep the lock but require exact SKU equality.
         var matches = inventoryRepository.lockSkuMatches(sku).stream()
                 .filter(item -> sku.equals(item.getSku()))
@@ -70,6 +78,9 @@ public class InventoryService {
             throw new MovementRejected(HttpStatus.CONFLICT, "El SKU está duplicado; corrígelo antes de mover stock.");
         }
         InventoryItemEntity item = matches.get(0);
+        if (expectedItemId != null && !expectedItemId.equals(item.getId())) {
+            throw new MovementRejected(HttpStatus.CONFLICT, "El SKU ya no corresponde al registro original de inventario.");
+        }
         Integer stock = item.getStock();
         if (stock == null || stock < 0) {
             throw new MovementRejected(HttpStatus.CONFLICT, "El stock actual no es válido.");
