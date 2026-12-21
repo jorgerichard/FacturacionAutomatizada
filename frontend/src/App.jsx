@@ -172,7 +172,7 @@ function App() {
     {
       label: 'Cobrado este mes',
       value: Number.isFinite(collectedAmount)
-        ? `${collectedAmount.toLocaleString('es-CL', { maximumFractionDigits: 4 })}` : 'No disponible',
+        ? '$' + collectedAmount.toLocaleString('es-CL', { maximumFractionDigits: 4 }) : 'No disponible',
       tone: '#7c3aed',
       subtitle: !Number.isFinite(collectedAmount) ? 'Facturación no informó el total'
         : `Facturas pagadas con registro de pago · Hora de Chile${dashboard.paidWithoutRegisteredDate > 0

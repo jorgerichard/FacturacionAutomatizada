@@ -137,6 +137,7 @@ def check_billing_unavailable(token):
     print("DASHBOARD_RECONCILIATION_DEGRADED " + json.dumps({
         "customers": dashboard["customersCount"], "catalogue": dashboard["productsCount"],
         "pending": dashboard["pendingInvoicesCount"], "monthly_sales": dashboard["monthlySales"],
+        "collected": dashboard["collectedThisMonth"], "paid_undated": dashboard["paidWithoutRegisteredDate"],
     }, sort_keys=True), flush=True)
 
 
