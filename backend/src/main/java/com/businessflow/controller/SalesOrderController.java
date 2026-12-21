@@ -7,7 +7,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import com.businessflow.service.InventoryService;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -24,13 +26,14 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/sales-orders")
 public class SalesOrderController {
-    private static final Set<String> STATES = Set.of("Borrador", "Confirmada", "Despachada", "Entregada");
     private final SalesOrderRepository orders;
     private final ProductRepository products;
+    private final InventoryService inventory;
 
-    public SalesOrderController(SalesOrderRepository orders, ProductRepository products) {
+    public SalesOrderController(SalesOrderRepository orders, ProductRepository products, InventoryService inventory) {
         this.orders = orders;
         this.products = products;
+        this.inventory = inventory;
     }
 
     @GetMapping
@@ -47,8 +50,8 @@ public class SalesOrderController {
         if (customer.isBlank() || customer.length() > 255) {
             throw badRequest("Ingresa un cliente de hasta 255 caracteres.");
         }
-        if (request.status() == null || !STATES.contains(request.status())) {
-            throw badRequest("Estado de orden no válido.");
+        if (!"Borrador".equals(request.status())) {
+            throw badRequest("Las órdenes nuevas se guardan como borrador. Luego confirma explícitamente para descontar stock.");
         }
         long productId;
         int quantity;
@@ -82,6 +85,28 @@ public class SalesOrderController {
                 product.getSku(), quantity, unitPrice, total, request.status())));
     }
 
+    @PostMapping("/{id}/confirm")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Order confirm(@PathVariable Long id) {
+        var order = orders.lockById(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la orden."));
+        if ("Confirmada".equals(order.getStatus()) && order.isInventoryApplied()) {
+            return Order.from(order);
+        }
+        if (!"Borrador".equals(order.getStatus()) || order.isInventoryApplied()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "La orden no es un borrador. Las órdenes históricas no descuentan stock retroactivamente.");
+        }
+        inventory.deductForConfirmedSale(order.getProductSku(), order.getQuantity());
+        order.markConfirmedWithInventory();
+        return Order.from(order);
+    }
+
+    @ExceptionHandler(InventoryService.MovementRejected.class)
+    public ResponseEntity<Map<String, String>> rejectInventory(InventoryService.MovementRejected error) {
+        return ResponseEntity.status(error.status()).body(Map.of("message", error.getMessage()));
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<Map<String, String>> rejectOrder(ResponseStatusException error) {
         return ResponseEntity.status(error.getStatusCode()).body(Map.of("message", error.getReason()));
@@ -93,10 +118,10 @@ public class SalesOrderController {
 
     public record Create(String customerName, BigDecimal productId, BigDecimal quantity, String status) { }
     public record Order(Long id, String customer, Long productId, String product, String sku,
-                        int quantity, BigDecimal unitPrice, BigDecimal total, String status) {
+                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied) {
         static Order from(SalesOrderEntity e) {
             return new Order(e.getId(), e.getCustomerName(), e.getProductId(), e.getProductName(),
-                    e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus());
+                    e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus(), e.isInventoryApplied());
         }
     }
 }

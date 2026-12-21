@@ -46,6 +46,9 @@ function App() {
   const [receiptForm, setReceiptForm] = useState({ invoiceId: '', customerId: '', amount: '0', currency: 'PEN', notes: '' });
   const [receipts, setReceipts] = useState([]);
   const [orders, setOrders] = useState([]);
+  const ordersRevision = useRef(0);
+  const orderConfirmationInFlight = useRef(false);
+  const [confirmingOrder, setConfirmingOrder] = useState(null);
   const [customerSearch, setCustomerSearch] = useState('');
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState('Todos');
@@ -282,8 +285,12 @@ function App() {
         if (revision === inventoryRevision.current) setInventory(data);
       }
 
+      const salesRevision = ordersRevision.current;
       const ordersResponse = await fetchWithAuth('/api/sales-orders');
-      if (ordersResponse?.ok) setOrders(await ordersResponse.json());
+      if (ordersResponse?.ok) {
+        const currentOrders = await ordersResponse.json();
+        if (salesRevision === ordersRevision.current) setOrders(currentOrders);
+      }
     } catch (error) {
       handleApiError(error);
     }
@@ -414,6 +421,8 @@ function App() {
     setQuotations([]);
     setInvoices([]);
     setInventory([]);
+    ordersRevision.current += 1;
+    inventoryRevision.current += 1;
     setOrders([]);
     setOrderForm(initialOrder);
     setShowOrderForm(false);
@@ -494,6 +503,7 @@ function App() {
         return;
       }
       const order = await response.json();
+      ordersRevision.current += 1;
       setOrders((current) => [order, ...current.filter((existing) => existing.id !== order.id)]);
       setOrderForm(initialOrder);
       setShowOrderForm(false);
@@ -502,6 +512,42 @@ function App() {
       handleApiError(error);
     } finally {
       setSavingOrder(false);
+    }
+  };
+
+  const handleConfirmOrder = async (order) => {
+    if (!isAdmin || orderConfirmationInFlight.current) return;
+    if (!window.confirm(`¿Confirmar la orden #${order.id} y descontar ${order.quantity} unidades del SKU ${order.sku}?`)) return;
+    orderConfirmationInFlight.current = true;
+    setConfirmingOrder(order.id);
+    setStatusError('');
+    setFeedback('');
+    try {
+      const response = await fetchWithAuth(`/api/sales-orders/${order.id}/confirm`, { method: 'POST' });
+      if (!response?.ok) {
+        if (response?.status === 401 || response?.status === 403) return;
+        const problem = await response?.json().catch(() => null);
+        setStatusError(problem?.message || 'No se pudo confirmar la orden. Revisa el listado antes de reintentar.');
+        return;
+      }
+      const confirmed = await response.json();
+      ordersRevision.current += 1;
+      setOrders((current) => current.map((item) => item.id === confirmed.id ? confirmed : item));
+      setFeedback('Orden confirmada. Se descontó el stock una sola vez.');
+      const stockRevision = ++inventoryRevision.current;
+      try {
+        const stockResponse = await fetchWithAuth('/api/inventory');
+        if (!stockResponse?.ok) throw new Error('Inventario no disponible');
+        const currentInventory = await stockResponse.json();
+        if (stockRevision === inventoryRevision.current) setInventory(currentInventory);
+      } catch {
+        setStatusError('La orden quedó confirmada. Recarga para consultar el stock actualizado.');
+      }
+    } catch {
+      setStatusError('No se pudo verificar la confirmación. Recarga el listado antes de reintentar.');
+    } finally {
+      orderConfirmationInFlight.current = false;
+      setConfirmingOrder(null);
     }
   };
 
@@ -1186,12 +1232,7 @@ function App() {
                         </div>
                         <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
                           <input required type="number" min="1" step="1" value={orderForm.quantity} onChange={(event) => setOrderForm({ ...orderForm, quantity: event.target.value })} placeholder="Cantidad" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
-                          <select value={orderForm.status} onChange={(event) => setOrderForm({ ...orderForm, status: event.target.value })} style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}>
-                            <option value="Borrador">Borrador</option>
-                            <option value="Confirmada">Confirmada</option>
-                            <option value="Despachada">Despachada</option>
-                            <option value="Entregada">Entregada</option>
-                          </select>
+                          <span style={{ color: '#cbd5e1' }}>El borrador no descuenta stock.</span>
                         </div>
                         <button type="submit" disabled={savingOrder} style={{ width: '180px', border: 'none', borderRadius: '12px', padding: '0.9rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Registrar orden</button>
                       </form>
@@ -1217,6 +1258,7 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Cantidad</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Total</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Estado</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Confirmación</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1229,6 +1271,14 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${order.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: order.status === 'Entregada' ? '#dcfce7' : '#fef3c7', color: order.status === 'Entregada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{order.status}</span>
+                            </td>
+                            <td style={{ padding: '0.85rem 1rem' }}>
+                              {order.inventoryApplied ? 'Stock descontado' : order.status !== 'Borrador'
+                                ? 'Orden histórica: sin descuento automático'
+                                : isAdmin ? <button type="button" disabled={confirmingOrder !== null}
+                                    onClick={() => handleConfirmOrder(order)}>
+                                    {confirmingOrder === order.id ? 'Confirmando…' : 'Confirmar orden y descontar stock'}
+                                  </button> : 'Pendiente'}
                             </td>
                           </tr>
                         ))}

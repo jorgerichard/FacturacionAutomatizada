@@ -8,6 +8,7 @@ import com.businessflow.repository.InventoryRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -46,7 +47,18 @@ public class InventoryService {
             throw new MovementRejected(HttpStatus.BAD_REQUEST, "Ingresa una cantidad entera mayor que cero.");
         }
 
-        String sku = request.sku().trim();
+        return applyMovement(request.sku().trim(), "IN".equals(request.type()), request.quantity().intValue());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deductForConfirmedSale(String sku, int quantity) {
+        if (sku == null || sku.isBlank() || sku.length() > 255 || quantity <= 0) {
+            throw new MovementRejected(HttpStatus.CONFLICT, "La orden no tiene SKU o cantidad válidos para descontar stock.");
+        }
+        applyMovement(sku, false, quantity);
+    }
+
+    private InventoryItemResponse applyMovement(String sku, boolean incoming, int quantity) {
         // The database collation can be case-insensitive. Keep the lock but require exact SKU equality.
         var matches = inventoryRepository.lockSkuMatches(sku).stream()
                 .filter(item -> sku.equals(item.getSku()))
@@ -63,8 +75,7 @@ public class InventoryService {
             throw new MovementRejected(HttpStatus.CONFLICT, "El stock actual no es válido.");
         }
 
-        long quantity = request.quantity().intValue();
-        long updated = stock + ("IN".equals(request.type()) ? quantity : -quantity);
+        long updated = (long) stock + (incoming ? quantity : -quantity);
         if (updated < 0) {
             throw new MovementRejected(HttpStatus.CONFLICT, "Stock insuficiente para registrar la salida.");
         }

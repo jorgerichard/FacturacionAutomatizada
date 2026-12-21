@@ -39,6 +39,9 @@ public class SalesOrderEntity {
     @Column(nullable = false, length = 32)
     private String status;
 
+    @Column(name = "inventory_applied", nullable = false)
+    private boolean inventoryApplied;
+
     protected SalesOrderEntity() { }
 
     public SalesOrderEntity(String customerName, Long productId, String productName, String productSku,
@@ -62,4 +65,10 @@ public class SalesOrderEntity {
     public BigDecimal getUnitPrice() { return unitPrice; }
     public BigDecimal getTotal() { return total; }
     public String getStatus() { return status; }
+    public boolean isInventoryApplied() { return inventoryApplied; }
+
+    public void markConfirmedWithInventory() {
+        status = "Confirmada";
+        inventoryApplied = true;
+    }
 }

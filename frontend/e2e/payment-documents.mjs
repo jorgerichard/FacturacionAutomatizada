@@ -37,7 +37,9 @@ function prepareNavigationData() {
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
     input: "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA navegación', 'BF-QA-NAV-PROD', 1234.56);\n"
-      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200);\n",
+      + "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA sin stock exacto', 'BF-QA-MISSING', 100), ('Producto QA ambiguo', 'BF-QA-DUP', 100);\n"
+      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200), ('Stock ventas QA', 'BF-QA-NAV-PROD', 20, 1234.56), ('Variante de caso QA', 'bf-qa-missing', 6, 100), ('Duplicado QA A', 'BF-QA-DUP', 5, 100), ('Duplicado QA B', 'BF-QA-DUP', 6, 100);\n"
+      + "INSERT INTO sales_order_entity (customer_name, product_id, product_name, product_sku, quantity, unit_price, total, status) SELECT 'Orden histórica QA', id, name, sku, 5, price, price * 5, 'Confirmada' FROM product_entity WHERE sku = 'BF-QA-NAV-PROD';\n",
     encoding: 'utf8',
     timeout: 15_000,
   });
@@ -308,6 +310,109 @@ async function verifySalesOrder(browser, token, attempt, operatorToken) {
   }, true);
 }
 
+async function verifySalesStockDeduction(browser, token, attempt, operatorToken, operatorPage) {
+  await withDiagnosticPage(browser, 'QA-SALES-STOCK', async page => {
+    const sku = smokeFixtures.sku;
+    const catalogue = await api('/products', { token });
+    const product = catalogue.find(item => item.sku === sku);
+    const stock = async () => (await api('/inventory', { token })).find(item => item.sku === sku).stock;
+    const orderById = async id => (await api('/sales-orders', { token })).find(item => item.id === id);
+    const create = (customerName, quantity, productId = product.id) => api('/sales-orders', {
+      method: 'POST', token, data: { customerName, productId, quantity, status: 'Borrador' },
+    });
+    const path = id => '/sales-orders/' + id + '/confirm';
+    const confirm = (id, credential = token) => attempt(path(id), credential);
+    const baselineDocuments = await Promise.all(['/invoices', '/receipts'].map(async endpoint =>
+      (await api(endpoint, { token })).map(item => String(item.id)).sort()));
+    const baselineMessages = (await captured()).length;
+    assert.equal(await stock(), 20);
+    assert.equal((await attempt('/sales-orders', token, {
+      customerName: 'Bypass QA', productId: product.id, quantity: 1, status: 'Confirmada',
+    })).status, 400);
+    const historical = (await api('/sales-orders', { token })).find(item => item.customer === 'Orden histórica QA');
+    assert.equal(historical.inventoryApplied, false);
+    assert.equal((await confirm(historical.id)).status, 409);
+    assert.deepEqual([await stock(), (await orderById(historical.id)).status], [20, 'Confirmada']);
+
+    const draft = await create('Confirmación UI QA', 2);
+    const concurrent = await create('Confirmación concurrente QA', 4);
+    const excessive = await create('Stock insuficiente QA', 25);
+    const missing = await create('SKU inexistente QA', 1, catalogue.find(item => item.sku === 'BF-QA-MISSING').id);
+    const duplicate = await create('SKU duplicado QA', 1, catalogue.find(item => item.sku === 'BF-QA-DUP').id);
+    const rejectedStockBefore = (await api('/inventory', { token }))
+      .filter(item => item.sku === 'bf-qa-missing' || item.sku === 'BF-QA-DUP')
+      .map(item => [item.id, item.stock]).sort();
+    assert.equal(await stock(), 20, 'Creating drafts must not affect stock');
+    assert.equal((await attempt(path(draft.id), undefined)).status, 401);
+    assert.equal((await confirm(draft.id, operatorToken)).status, 403);
+    assert.equal((await confirm(excessive.id)).status, 409);
+    assert.equal((await confirm(missing.id)).status, 404);
+    assert.equal((await confirm(duplicate.id)).status, 409);
+    for (const item of [excessive, missing, duplicate]) {
+      const rejected = await orderById(item.id);
+      assert.deepEqual([rejected.status, rejected.inventoryApplied], ['Borrador', false]);
+    }
+    assert.deepEqual((await api('/inventory', { token }))
+      .filter(item => item.sku === 'bf-qa-missing' || item.sku === 'BF-QA-DUP')
+      .map(item => [item.id, item.stock]).sort(), rejectedStockBefore);
+    assert.equal(await stock(), 20);
+
+    const openSales = () => page.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/sales-orders') && res.request().method() === 'GET'),
+      page.reload(),
+    ]);
+    await openSales();
+    await rowWith(page, historical.customer).getByText('Orden histórica: sin descuento automático', { exact: true }).waitFor();
+    const uiOrder = rowWith(page, draft.customer);
+    const confirmation = uiOrder.getByRole('button', { name: 'Confirmar orden y descontar stock' });
+    page.once('dialog', dialog => dialog.dismiss());
+    await confirmation.click();
+    assert.equal(await stock(), 20);
+    assert.equal((await orderById(draft.id)).status, 'Borrador');
+    page.once('dialog', dialog => dialog.accept());
+    const [confirmed, refreshed] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api' + path(draft.id)) && res.request().method() === 'POST'),
+      page.waitForResponse(res => res.url().endsWith('/api/inventory') && res.request().method() === 'GET'),
+      confirmation.click(),
+    ]);
+    assert.ok(confirmed.ok() && refreshed.ok());
+    await uiOrder.getByRole('cell', { name: 'Confirmada', exact: true }).waitFor();
+    await uiOrder.getByText('Stock descontado', { exact: true }).waitFor();
+    assert.equal(await stock(), 18);
+    await page.getByRole('navigation').getByRole('button', { name: /Inventario/ }).click();
+    await rowWith(page, sku).getByRole('cell', { name: '18', exact: true }).waitFor();
+
+    const repeated = await Promise.all(Array.from({ length: 4 }, () => confirm(concurrent.id)));
+    assert.deepEqual(repeated.map(result => result.status), [200, 200, 200, 200]);
+    for (const result of repeated) {
+      const same = await result.json();
+      assert.deepEqual([same.id, same.status, same.inventoryApplied], [concurrent.id, 'Confirmada', true]);
+    }
+    assert.equal(await stock(), 14, 'Concurrent confirmation must deduct once');
+    assert.equal((await confirm(concurrent.id)).status, 200);
+    assert.equal(await stock(), 14, 'A deliberate retry must not deduct twice');
+
+    const [savedOrders] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/sales-orders') && res.request().method() === 'GET'),
+      page.reload(),
+    ]);
+    assert.ok(savedOrders.ok());
+    await openSales();
+    await rowWith(page, concurrent.customer).getByRole('cell', { name: '#' + concurrent.id, exact: true }).waitFor();
+    await rowWith(page, concurrent.customer).getByText('Stock descontado', { exact: true }).waitFor();
+    await page.getByRole('navigation').getByRole('button', { name: /Inventario/ }).click();
+    await rowWith(page, sku).getByRole('cell', { name: '14', exact: true }).waitFor();
+    await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    assert.equal(await operatorPage.getByRole('button', { name: 'Confirmar orden y descontar stock' }).count(), 0);
+
+    assert.deepEqual(await Promise.all(['/invoices', '/receipts'].map(async endpoint =>
+      (await api(endpoint, { token })).map(item => String(item.id)).sort())), baselineDocuments);
+    assert.equal((await captured()).length, baselineMessages);
+    console.log('QA_SALES_STOCK PASS draft=20 ui_confirmation=18 concurrent_confirmation=14 retry=14 unchanged_after_reload=true insufficient=409 missing=404 ambiguous=409 historical_unchanged=true no_document_or_email_side_effect=true');
+  }, true);
+}
+
 async function retry(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   let lastFailure;
@@ -515,6 +620,7 @@ try {
     assert.equal((await api('/inventory', { token })).find(item => item.sku === smokeFixtures.stockSku).stock, 10);
     console.log('QA_INV PASS anonymous 401; operator write 403, read remains available and stock is unchanged');
     await verifySalesOrder(browser, token, attempt, operatorToken);
+    await verifySalesStockDeduction(browser, token, attempt, operatorToken, operatorPage);
     await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
     await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
     assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);
