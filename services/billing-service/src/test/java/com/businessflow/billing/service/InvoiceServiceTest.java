@@ -8,11 +8,13 @@ import com.businessflow.billing.entity.InvoiceEntity;
 import com.businessflow.billing.entity.InvoiceSequenceEntity;
 import com.businessflow.billing.integration.CustomerIntegrationClient;
 import com.businessflow.billing.integration.InvoiceEventPublisher;
+import com.businessflow.billing.integration.SalesInvoiceSourceClient;
 import com.businessflow.billing.repository.InvoiceRepository;
 import com.businessflow.billing.repository.InvoiceSequenceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,6 +34,7 @@ class InvoiceServiceTest {
     private CustomerIntegrationClient customerClient;
     private InvoiceService invoiceService;
     private PaymentReceiptEventRepository paymentEvents;
+    private SalesInvoiceSourceClient salesSource;
 
     @BeforeEach
     void setUp() {
@@ -40,7 +43,8 @@ class InvoiceServiceTest {
         eventPublisher = mock(InvoiceEventPublisher.class);
         customerClient = mock(CustomerIntegrationClient.class);
         paymentEvents = mock(PaymentReceiptEventRepository.class);
-        invoiceService = new InvoiceService(invoiceRepository, sequenceRepository, eventPublisher, customerClient, paymentEvents);
+        salesSource = mock(SalesInvoiceSourceClient.class);
+        invoiceService = new InvoiceService(invoiceRepository, sequenceRepository, eventPublisher, customerClient, paymentEvents, salesSource);
 
         when(customerClient.findById(7L))
                 .thenReturn(new CustomerIntegrationClient.Customer(7L, "Cliente", "1-9", "cliente@example.test"));
@@ -59,6 +63,47 @@ class InvoiceServiceTest {
         assertEquals(13L, sequence.getNextValue());
         verify(sequenceRepository).save(sequence);
         verifyNoInteractions(paymentEvents);
+    }
+
+    @Test
+    void saleIssuanceUsesTheCanonicalAmountAndCustomerAndNeverPublishesOrPays() {
+        when(salesSource.requireConfirmed(18L, "Bearer session"))
+                .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true, new BigDecimal("24.5678")));
+        var sequence = new InvoiceSequenceEntity("invoice", 12L);
+        when(sequenceRepository.findByNameForUpdate("invoice")).thenReturn(Optional.of(sequence));
+        var result = invoiceService.issueFromSale(18L, 7L, "Bearer session");
+        assertEquals(true, result.created());
+        assertEquals(18L, result.invoice().saleOrderId());
+        assertEquals(7L, result.invoice().customerId());
+        assertEquals(24.5678, result.invoice().total());
+        assertEquals("Pendiente", result.invoice().paymentStatus());
+        verifyNoInteractions(eventPublisher, paymentEvents);
+    }
+
+    @Test
+    void retriesReturnOneExistingInvoiceAndRejectChangingTheRegisteredCustomer() {
+        when(salesSource.requireConfirmed(18L, "Bearer session"))
+                .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true, new BigDecimal("1250")));
+        var existing = existingInvoice("Pendiente");
+        existing.linkToSaleOrder(18L);
+        when(invoiceRepository.findBySaleOrderId(18L)).thenReturn(Optional.of(existing));
+
+        assertEquals(false, invoiceService.issueFromSale(18L, 7L, "Bearer session").created());
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.issueFromSale(18L, 8L, "Bearer session"));
+        verify(invoiceRepository, never()).save(any());
+        verifyNoInteractions(sequenceRepository, customerClient, eventPublisher, paymentEvents);
+    }
+
+    @Test
+    void rejectsConfirmedTotalsThatLosePrecisionUnderTheLegacyInvoiceType() {
+        when(salesSource.requireConfirmed(18L, "Bearer session"))
+                .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true,
+                        new BigDecimal("900719925474099.1234")));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.issueFromSale(18L, 7L, "Bearer session"));
+        verify(invoiceRepository, never()).save(any());
+        verifyNoInteractions(sequenceRepository, eventPublisher, paymentEvents);
     }
 
     @Test

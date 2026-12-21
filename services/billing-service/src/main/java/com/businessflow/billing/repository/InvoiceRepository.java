@@ -11,6 +11,8 @@ import java.util.Optional;
 
 @Repository
 public interface InvoiceRepository extends JpaRepository<InvoiceEntity, Long> {
+    Optional<InvoiceEntity> findBySaleOrderId(Long saleOrderId);
+
     @Query("select count(invoice) from InvoiceEntity invoice where invoice.paymentStatus is null "
             + "or invoice.paymentStatus <> 'Pagada'")
     long countUnpaid();

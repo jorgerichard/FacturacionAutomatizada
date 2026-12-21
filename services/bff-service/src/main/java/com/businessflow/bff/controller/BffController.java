@@ -291,6 +291,22 @@ public class BffController {
                 .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
+    @PostMapping("/invoices/from-sale/{saleId}")
+    public Mono<ResponseEntity<Object>> issueInvoiceFromSale(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @PathVariable Long saleId, @RequestBody Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) {
+            headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return webClient.post()
+                .uri("http://gateway-service:8080/api/invoices/from-sale/{saleId}", saleId)
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
     @PostMapping("/invoices")
     public Mono<ResponseEntity<Object>> createInvoice(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                                       @RequestBody Object body) {

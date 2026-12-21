@@ -49,6 +49,11 @@ function App() {
   const ordersRevision = useRef(0);
   const orderConfirmationInFlight = useRef(false);
   const [confirmingOrder, setConfirmingOrder] = useState(null);
+  const [invoiceSaleId, setInvoiceSaleId] = useState(null);
+  const [saleInvoiceCustomerId, setSaleInvoiceCustomerId] = useState('');
+  const [issuingSaleInvoice, setIssuingSaleInvoice] = useState(false);
+  const saleInvoiceInFlight = useRef(false);
+  const invoiceRevision = useRef(0);
   const [customerSearch, setCustomerSearch] = useState('');
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState('Todos');
@@ -110,6 +115,8 @@ function App() {
     return !query || item.name.toLowerCase().includes(query) || item.sku?.toLowerCase().includes(query);
   });
 
+  const invoicesBySaleOrder = new Map(invoices.filter((invoice) => invoice.saleOrderId != null)
+    .map((invoice) => [invoice.saleOrderId, invoice]));
   const filteredOrders = orders.filter((order) => {
     const query = salesSearch.toLowerCase().trim();
     const matchesQuery = !query || String(order.id).includes(query) || order.customer.toLowerCase().includes(query) || (order.product || '').toLowerCase().includes(query);
@@ -266,10 +273,11 @@ function App() {
         setQuotations(data);
       }
 
+      const invoiceSnapshot = invoiceRevision.current;
       const invoicesResponse = await fetchWithAuth('/api/invoices');
       if (invoicesResponse?.ok) {
         const data = await invoicesResponse.json();
-        setInvoices(data);
+        if (invoiceSnapshot === invoiceRevision.current) setInvoices(data);
       }
 
       const receiptsResponse = await fetchWithAuth('/api/receipts');
@@ -419,7 +427,10 @@ function App() {
     setCustomers([]);
     setProducts([]);
     setQuotations([]);
+    invoiceRevision.current += 1;
     setInvoices([]);
+    setInvoiceSaleId(null);
+    setSaleInvoiceCustomerId('');
     setInventory([]);
     ordersRevision.current += 1;
     inventoryRevision.current += 1;
@@ -548,6 +559,45 @@ function App() {
     } finally {
       orderConfirmationInFlight.current = false;
       setConfirmingOrder(null);
+    }
+  };
+
+  const handleIssueSaleInvoice = async (event, order) => {
+    event.preventDefault();
+    if (!isAdmin || saleInvoiceInFlight.current || !order.inventoryApplied || order.status !== 'Confirmada') return;
+    const customerId = Number(saleInvoiceCustomerId);
+    if (!Number.isSafeInteger(customerId) || customerId <= 0 || !customers.some((item) => item.id === customerId)) {
+      setStatusError('Selecciona un cliente registrado.');
+      return;
+    }
+    saleInvoiceInFlight.current = true;
+    setIssuingSaleInvoice(true);
+    setStatusError('');
+    setFeedback('');
+    try {
+      const response = await fetchWithAuth(`/api/invoices/from-sale/${order.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId }),
+      });
+      if (!response?.ok) {
+        if (response?.status === 401 || response?.status === 403) return;
+        const problem = await response?.json().catch(() => null);
+        setStatusError(problem?.message || 'No se confirmó la emisión. Revisa el listado antes de reintentar.');
+        return;
+      }
+      const invoice = await response.json();
+      if (localStorage.getItem('bf-token') !== token) return;
+      invoiceRevision.current += 1;
+      setInvoices((current) => [invoice, ...current.filter((existing) => existing.id !== invoice.id)]);
+      setInvoiceSaleId(null);
+      setSaleInvoiceCustomerId('');
+      setFeedback(`Factura interna ${invoice.number} vinculada a la orden #${order.id}.`);
+    } catch {
+      setStatusError('No se pudo verificar la emisión. Puedes volver a intentar con el mismo cliente.');
+    } finally {
+      saleInvoiceInFlight.current = false;
+      setIssuingSaleInvoice(false);
     }
   };
 
@@ -1259,10 +1309,13 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Total</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Estado</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Confirmación</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Factura interna</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredOrders.map((order) => (
+                        {filteredOrders.map((order) => {
+                          const linkedInvoice = invoicesBySaleOrder.get(order.id);
+                          return (
                           <tr key={order.id} style={{ borderTop: '1px solid rgba(148, 163, 184, 0.12)' }}>
                             <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>#{order.id}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.customer}</td>
@@ -1280,8 +1333,36 @@ function App() {
                                     {confirmingOrder === order.id ? 'Confirmando…' : 'Confirmar orden y descontar stock'}
                                   </button> : 'Pendiente'}
                             </td>
+                            <td style={{ padding: '0.85rem 1rem' }}>
+                              {linkedInvoice ? <span>{linkedInvoice.number}</span>
+                                : isAdmin && order.status === 'Confirmada' && order.inventoryApplied
+                                  ? invoiceSaleId === order.id
+                                    ? <form onSubmit={(event) => handleIssueSaleInvoice(event, order)}>
+                                        <label>
+                                          Cliente registrado
+                                          <select required value={saleInvoiceCustomerId} disabled={issuingSaleInvoice}
+                                            onChange={(event) => setSaleInvoiceCustomerId(event.target.value)}>
+                                            <option value="">Selecciona un cliente</option>
+                                            {customers.map((customer) => <option key={customer.id} value={customer.id}>
+                                              {customer.name} ({customer.rut})
+                                            </option>)}
+                                          </select>
+                                        </label>
+                                        {customers.length === 0 && <p>Registra un cliente antes de facturar.</p>}
+                                        <p>Se emitirá como pendiente. No envía correos ni vuelve a descontar stock.</p>
+                                        <button type="submit" disabled={issuingSaleInvoice || !saleInvoiceCustomerId}>Confirmar emisión interna</button>
+                                        <button type="button" disabled={issuingSaleInvoice}
+                                          onClick={() => { setInvoiceSaleId(null); setSaleInvoiceCustomerId(''); }}>Cancelar emisión</button>
+                                      </form>
+                                    : <button type="button" disabled={issuingSaleInvoice}
+                                        onClick={() => { setInvoiceSaleId(order.id); setSaleInvoiceCustomerId(''); }}>
+                                        Emitir factura interna
+                                      </button>
+                                  : 'No emitida'}
+                            </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1374,7 +1455,8 @@ function App() {
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL')}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
                                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                                  <button disabled={!isAdmin} onClick={() => handleStartInvoiceEdit(invoice)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>
+                                  {invoice.saleOrderId == null && <button disabled={!isAdmin} onClick={() => handleStartInvoiceEdit(invoice)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>}
+                                  {invoice.saleOrderId != null && <span>Venta #{invoice.saleOrderId}</span>}
                                   <button onClick={() => handleUpdatePaymentStatus(invoice.id, invoice.paymentStatus === 'Pagada' ? 'Pendiente' : 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>
                                     {invoice.paymentStatus === 'Pagada' ? 'Marcar pendiente' : 'Marcar pagada'}
                                   </button>

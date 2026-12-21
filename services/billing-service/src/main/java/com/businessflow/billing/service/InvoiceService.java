@@ -7,14 +7,20 @@ import com.businessflow.billing.dto.PaymentStatusUpdateRequest;
 import com.businessflow.billing.entity.InvoiceEntity;
 import com.businessflow.billing.entity.InvoiceSequenceEntity;
 import com.businessflow.billing.entity.PaymentReceiptEvent;
-import com.businessflow.billing.repository.PaymentReceiptEventRepository;
 import com.businessflow.billing.integration.CustomerIntegrationClient;
 import com.businessflow.billing.integration.InvoiceEventPublisher;
+import com.businessflow.billing.integration.SalesInvoiceSourceClient.SourceRejected;
+import com.businessflow.billing.integration.SalesInvoiceSourceClient;
 import com.businessflow.billing.repository.InvoiceRepository;
 import com.businessflow.billing.repository.InvoiceSequenceRepository;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.stereotype.Service;
+import com.businessflow.billing.repository.PaymentReceiptEventRepository;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -28,17 +34,20 @@ public class InvoiceService {
     private final InvoiceEventPublisher invoiceEventPublisher;
     private final CustomerIntegrationClient customerIntegrationClient;
     private final PaymentReceiptEventRepository paymentReceiptEvents;
+    private final SalesInvoiceSourceClient salesSource;
 
     public InvoiceService(InvoiceRepository invoiceRepository,
                           InvoiceSequenceRepository invoiceSequenceRepository,
                           InvoiceEventPublisher invoiceEventPublisher,
                           CustomerIntegrationClient customerIntegrationClient,
-                          PaymentReceiptEventRepository paymentReceiptEvents) {
+                          PaymentReceiptEventRepository paymentReceiptEvents,
+                          SalesInvoiceSourceClient salesSource) {
         this.invoiceRepository = invoiceRepository;
         this.invoiceSequenceRepository = invoiceSequenceRepository;
         this.invoiceEventPublisher = invoiceEventPublisher;
         this.customerIntegrationClient = customerIntegrationClient;
         this.paymentReceiptEvents = paymentReceiptEvents;
+        this.salesSource = salesSource;
     }
 
     public long countPendingInvoices() {
@@ -57,31 +66,64 @@ public class InvoiceService {
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
         validateInvoice(request);
         CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
-        InvoiceSequenceEntity sequence = invoiceSequenceRepository.findByNameForUpdate("invoice")
-                .orElseThrow(() -> new IllegalStateException("La secuencia de facturas no está inicializada"));
-        long nextNumber = sequence.getNextValue();
-        sequence.setNextValue(nextNumber + 1);
-        invoiceSequenceRepository.save(sequence);
-        String number = String.format("FAC-%05d", nextNumber);
-        InvoiceEntity entity = new InvoiceEntity(
-                customer.id(),
-                customer.name(),
-                number,
-                "Pendiente",
-                request.total(),
-                "Pendiente",
-                LocalDate.now().plusDays(15).format(DATE_FORMAT)
-        );
-
-        InvoiceEntity saved = invoiceRepository.save(entity);
+        InvoiceEntity saved = savePendingInvoice(customer, request.total(), lockInvoiceSequence(), null);
         invoiceEventPublisher.publishInvoiceCreated(saved);
         return toResponse(saved);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SaleIssuance issueFromSale(Long saleId, Long customerId, String authorization) {
+        if (saleId == null || saleId <= 0 || customerId == null || customerId <= 0) {
+            throw new IllegalArgumentException("Se requiere una venta y un cliente registrado.");
+        }
+        // Always verify the caller and source with the admin-protected backend, including on replay.
+        var sale = salesSource.requireConfirmed(saleId, authorization);
+        var available = invoiceRepository.findBySaleOrderId(saleId);
+        if (available.isPresent()) return reuseSaleInvoice(available.get(), customerId);
+
+        double total = sale.total().doubleValue();
+        if (!Double.isFinite(total) || total <= 0 || BigDecimal.valueOf(total).compareTo(sale.total()) != 0) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "El total confirmado no puede representarse sin pérdida en Facturación.");
+        }
+        var customer = customerIntegrationClient.findById(customerId);
+        // Serialize allocation and recheck after the lock; the unique database key is a second guard.
+        var sequence = lockInvoiceSequence();
+        available = invoiceRepository.findBySaleOrderId(saleId);
+        if (available.isPresent()) return reuseSaleInvoice(available.get(), customerId);
+        return new SaleIssuance(toResponse(savePendingInvoice(customer, total, sequence, saleId)), true);
+    }
+
+    private SaleIssuance reuseSaleInvoice(InvoiceEntity existing, Long customerId) {
+        if (!customerId.equals(existing.getCustomerId())) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "La orden ya fue facturada con otro cliente; no se emitió otra factura.");
+        }
+        return new SaleIssuance(toResponse(existing), false);
+    }
+
+    private InvoiceSequenceEntity lockInvoiceSequence() {
+        return invoiceSequenceRepository.findByNameForUpdate("invoice")
+                .orElseThrow(() -> new IllegalStateException("La secuencia de facturas no está inicializada"));
+    }
+
+    private InvoiceEntity savePendingInvoice(CustomerIntegrationClient.Customer customer, Double total,
+                                             InvoiceSequenceEntity sequence, Long saleId) {
+        long nextNumber = sequence.getNextValue();
+        sequence.setNextValue(nextNumber + 1);
+        invoiceSequenceRepository.save(sequence);
+        String number = String.format("FAC-%05d", nextNumber);
+        InvoiceEntity entity = new InvoiceEntity(customer.id(), customer.name(), number,
+                "Pendiente", total, "Pendiente", LocalDate.now().plusDays(15).format(DATE_FORMAT));
+        if (saleId != null) entity.linkToSaleOrder(saleId);
+        return invoiceRepository.save(entity);
+    }
+
+    public record SaleIssuance(InvoiceResponse invoice, boolean created) { }
+
     public InvoiceResponse updateInvoice(Long id, InvoiceCreateRequest request) {
         validateInvoice(request);
-        CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
         InvoiceEntity entity = findById(id);
+        ensureUnlinked(entity);
+        CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
         entity.setCustomerId(customer.id());
         entity.setCustomerName(customer.name());
         entity.setTotal(request.total());
@@ -122,7 +164,15 @@ public class InvoiceService {
 
     public void deleteInvoice(Long id) {
         InvoiceEntity entity = findById(id);
+        ensureUnlinked(entity);
         invoiceRepository.delete(entity);
+    }
+
+    private void ensureUnlinked(InvoiceEntity entity) {
+        if (entity.getSaleOrderId() != null) {
+            throw new SourceRejected(HttpStatus.CONFLICT,
+                    "Una factura vinculada a una venta no admite cambiar sus datos ni eliminarse.");
+        }
     }
 
     private InvoiceEntity findById(Long id) {
@@ -148,7 +198,8 @@ public class InvoiceService {
                 entity.getStatus(),
                 entity.getTotal(),
                 entity.getPaymentStatus(),
-                entity.getDueDate()
+                entity.getDueDate(),
+                entity.getSaleOrderId()
         );
     }
 }

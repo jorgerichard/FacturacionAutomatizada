@@ -413,6 +413,91 @@ async function verifySalesStockDeduction(browser, token, attempt, operatorToken,
   }, true);
 }
 
+async function verifyInvoiceFromSale(browser, token, attempt, operatorToken, operatorPage) {
+  await withDiagnosticPage(browser, 'QA-SALE-INVOICE', async page => {
+    const orders = await api('/sales-orders', { token });
+    const find = customer => orders.find(order => order.customer === customer);
+    const uiOrder = find('Confirmación UI QA');
+    const raceOrder = find('Confirmación concurrente QA');
+    const draft = find('Stock insuficiente QA');
+    const historical = find('Orden histórica QA');
+    const path = order => '/invoices/from-sale/' + order.id;
+    const customer = (await api('/customers', { token })).find(entry => entry.name === smokeFixtures.updatedCustomer);
+    const body = { customerId: customer.id };
+    const stock = async () => (await api('/inventory', { token })).find(item => item.sku === smokeFixtures.sku).stock;
+    const originalStock = await stock();
+    const receiptIds = async () => (await api('/receipts', { token })).map(row => String(row.id)).sort();
+    const receiptsBefore = await receiptIds();
+    const messagesBefore = (await captured()).length;
+    const fromOrder = async order => (await api('/invoices', { token })).filter(row => row.saleOrderId === order.id);
+    assert.equal((await attempt(path(uiOrder), undefined, body)).status, 401);
+    assert.equal((await attempt(path(uiOrder), operatorToken, body)).status, 403);
+    assert.equal((await attempt(path(uiOrder), token, { customerId: 2147483647 })).status, 404);
+    assert.equal((await attempt(path(uiOrder), token, { customerId: 1.5 })).status, 400);
+    assert.equal((await attempt(path(draft), token, body)).status, 409);
+    assert.equal((await attempt(path(historical), token, body)).status, 409);
+    assert.equal((await fromOrder(draft)).length, 0);
+    assert.equal((await fromOrder(historical)).length, 0);
+
+    const open = name => page.getByRole('navigation').getByRole('button', { name: new RegExp(name) }).click();
+    await open('Ventas');
+    const row = rowWith(page, uiOrder.customer);
+    await row.getByRole('button', { name: 'Emitir factura interna', exact: true }).click();
+    await row.getByLabel('Cliente registrado').selectOption(String(customer.id));
+    const [issued] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api' + path(uiOrder)) && r.request().method() === 'POST'),
+      row.getByRole('button', { name: 'Confirmar emisión interna' }).click(),
+    ]);
+    assert.equal(issued.status(), 201);
+    const invoice = await issued.json();
+    assert.deepEqual([invoice.saleOrderId, invoice.customerId, invoice.customerName, invoice.total,
+      invoice.status, invoice.paymentStatus], [uiOrder.id, customer.id, customer.name, uiOrder.total, 'Pendiente', 'Pendiente']);
+    await row.getByRole('cell', { name: invoice.number, exact: true }).waitFor();
+    const replay = await attempt(path(uiOrder), token, body);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).id, invoice.id);
+    const other = await api('/customers', { method: 'POST', token,
+      data: { name: 'Otro cliente factura QA', rut: '5-1', email: 'otro-cliente-factura@example.test' } });
+    assert.equal((await attempt(path(uiOrder), token, { customerId: other.id })).status, 409);
+
+    const parallel = await Promise.all(Array.from({ length: 4 }, () =>
+      attempt(path(raceOrder), token, { customerId: customer.id, total: 0.01 })));
+    assert.deepEqual(parallel.map(item => item.status).sort(), [200, 200, 200, 201]);
+    const raced = await Promise.all(parallel.map(item => item.json()));
+    assert.ok(raced.every(item => item.id === raced[0].id && item.total === raceOrder.total));
+    assert.equal((await fromOrder(raceOrder)).length, 1);
+
+    const protectedDelete = await fetch('http://127.0.0.1:8080/api/invoices/' + invoice.id,
+      { method: 'DELETE', headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(8_000) });
+    assert.equal(protectedDelete.status, 409);
+    const protectedUpdate = await fetch('http://127.0.0.1:8090/api/invoices/' + invoice.id,
+      { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId: other.id, total: 0.01 }), signal: AbortSignal.timeout(8_000) });
+    assert.equal(protectedUpdate.status, 409);
+    const persisted = await fromOrder(uiOrder);
+    assert.deepEqual(persisted.map(item => [item.id, item.customerId, item.total, item.paymentStatus]),
+      [[invoice.id, customer.id, invoice.total, 'Pendiente']]);
+    assert.equal(await stock(), originalStock);
+    assert.deepEqual(await receiptIds(), receiptsBefore);
+    assert.equal((await captured()).length, messagesBefore);
+
+    await reloadDiagnosticPage(page);
+    await open('Ventas');
+    await row.getByRole('cell', { name: invoice.number, exact: true }).waitFor();
+    assert.equal(await row.getByRole('button', { name: 'Emitir factura interna', exact: true }).count(), 0);
+    await open('Facturas');
+    const billingRow = rowWith(page, invoice.number);
+    await billingRow.getByRole('cell', { name: customer.name, exact: true }).waitFor();
+    await billingRow.getByRole('cell', { name: 'Pendiente', exact: true }).waitFor();
+    await billingRow.getByText('Venta #' + uiOrder.id, { exact: true }).waitFor();
+    assert.equal(await billingRow.getByRole('button', { name: 'Editar', exact: true }).count(), 0);
+    await downloadPdf(page, billingRow, 'factura');
+    await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    assert.equal(await operatorPage.getByRole('button', { name: 'Emitir factura interna' }).count(), 0);
+    console.log('QA_SALE_INVOICE PASS registered_customer=true sale_amount=true same_invoice_on_four_concurrent_calls=true retained_on_delete=true pending=true stock_unchanged=true no_receipts_or_email=true');
+  }, true);
+}
+
 async function retry(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   let lastFailure;
@@ -621,6 +706,7 @@ try {
     console.log('QA_INV PASS anonymous 401; operator write 403, read remains available and stock is unchanged');
     await verifySalesOrder(browser, token, attempt, operatorToken);
     await verifySalesStockDeduction(browser, token, attempt, operatorToken, operatorPage);
+    await verifyInvoiceFromSale(browser, token, attempt, operatorToken, operatorPage);
     await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
     await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
     assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);

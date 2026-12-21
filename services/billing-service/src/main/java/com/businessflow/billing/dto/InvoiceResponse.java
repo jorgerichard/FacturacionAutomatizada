@@ -8,6 +8,7 @@ public record InvoiceResponse(
         String status,
         Double total,
         String paymentStatus,
-        String dueDate
+        String dueDate,
+        Long saleOrderId
 ) {
 }

@@ -2,6 +2,7 @@ package com.businessflow.billing.controller;
 
 import com.businessflow.billing.integration.CustomerNotFoundException;
 import com.businessflow.billing.integration.CustomerServiceException;
+import com.businessflow.billing.integration.SalesInvoiceSourceClient.SourceRejected;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,6 +23,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(CustomerServiceException.class)
     public ResponseEntity<Map<String, Object>> handleCustomerServiceError(CustomerServiceException ex) {
         return error(ex.getStatus(), ex.getMessage());
+    }
+
+    @ExceptionHandler(SourceRejected.class)
+    public ResponseEntity<Map<String, Object>> handleSaleInvoiceError(SourceRejected ex) {
+        return error(ex.status(), ex.getMessage());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

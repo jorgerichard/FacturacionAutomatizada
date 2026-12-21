@@ -15,6 +15,9 @@ public class InvoiceEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "sale_order_id", unique = true)
+    private Long saleOrderId;
+
     private Long customerId;
     private String customerName;
 
@@ -39,6 +42,7 @@ public class InvoiceEntity {
     }
 
     public Long getId() { return id; }
+    public Long getSaleOrderId() { return saleOrderId; }
     public Long getCustomerId() { return customerId; }
     public String getCustomerName() { return customerName; }
     public String getNumber() { return number; }
@@ -47,6 +51,7 @@ public class InvoiceEntity {
     public String getPaymentStatus() { return paymentStatus; }
     public String getDueDate() { return dueDate; }
 
+    public void linkToSaleOrder(Long id) { this.saleOrderId = id; }
     public void setCustomerId(Long customerId) { this.customerId = customerId; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
     public void setTotal(Double total) { this.total = total; }
