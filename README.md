@@ -54,6 +54,30 @@ businessflow/
    ```
    El comando `npm run dev` inicia Compose y el frontend en `http://localhost:3000`; `start-dev.ps1` hace lo mismo en Windows. Gateway está disponible en `http://localhost:8080` y BFF en `http://localhost:8090`. Backend no publica su puerto en la configuración base; para diagnóstico local, el override lo liga a `127.0.0.1:8085`.
 
+### Fuente de Productos e Inventario
+
+En esta rama, React consume BFF → Gateway → backend para `/api/products`, `/api/inventory` y
+`/api/sales-orders`. Los datos viven en el esquema MySQL `businessflow`: `product_entity`
+es el catálogo y precio que usa Ventas; `inventory_item_entity` mantiene el saldo por SKU.
+Confirmar una venta descuenta stock y una anulación elegible lo repone en el mismo registro mediante las reglas
+del backend. Esta decisión no transfiere datos ni crea otra fuente de verdad.
+
+`catalog-service` es un esqueleto con salud y métricas, sin API de negocio ni persistencia.
+No se arranca con `npm run dev` ni con `docker compose up` sin perfiles. Su código sigue
+compilándose en CI. Solo para el laboratorio:
+
+```powershell
+docker compose --profile catalog-lab up -d --build catalog-service
+# Para verlo por loopback, añade también el override de diagnóstico.
+docker compose -f docker-compose.yml -f docker-compose.debug.yml --profile catalog-lab up -d --build catalog-service
+```
+
+Si anteriormente estaba en ejecución, el cambio de perfil no lo detiene por sí solo.
+En tu entorno local puedes detener solo ese contenedor con
+`docker compose --profile catalog-lab stop catalog-service`; no borra datos ni volúmenes.
+Si ya usas un override local, incluye el mismo conjunto de archivos para conservar el entorno.
+Prometheus base no sondea el servicio opcional; no se considera una caída del stack.
+
 ### RabbitMQ: instalaciones nuevas y existentes
 
 - **Instalación nueva:** no necesita `docker-compose.local.yml`. El Compose compartido usa el nombre de servicio `rabbitmq` y un volumen administrado por Compose (`rabbitmq_data`). Los dos scripts de arranque añaden el override local automáticamente solo si el archivo existe.

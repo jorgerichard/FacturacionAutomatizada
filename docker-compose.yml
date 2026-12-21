@@ -166,8 +166,6 @@ services:
         condition: service_started
       customer-service:
         condition: service_started
-      catalog-service:
-        condition: service_started
       billing-service:
         condition: service_started
       receipt-service:
@@ -199,8 +197,6 @@ services:
       auth-service:
         condition: service_started
       customer-service:
-        condition: service_started
-      catalog-service:
         condition: service_started
       backend:
         condition: service_started
@@ -272,6 +268,7 @@ services:
       retries: 10
 
   catalog-service:
+    profiles: [catalog-lab]
     build:
       context: ./services/catalog-service
     container_name: businessflow-catalog

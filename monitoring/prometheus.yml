@@ -12,7 +12,6 @@ scrape_configs:
       - targets:
           - 'auth-service:8081'
           - 'customer-service:8082'
-          - 'catalog-service:8083'
           - 'billing-service:8084'
           - 'bff-service:8090'
           - 'backend:8085'

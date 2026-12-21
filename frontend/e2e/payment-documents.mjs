@@ -112,8 +112,51 @@ async function runNavigationSmoke(page, nav, token) {
   await rowWith(page, f.sku).getByRole('cell', { name: f.product, exact: true }).waitFor();
   await productSearch.fill('not-a-product-fixture');
   await rowWith(page, f.sku).waitFor({ state: 'hidden' });
-  assert.ok((await api('/products', { token })).some(p => p.sku === f.sku && p.name === f.product));
+  const catalogueItem = (await api('/products', { token })).find(p => p.sku === f.sku && p.name === f.product);
+  assert.ok(catalogueItem);
   console.log('QA_NAV PASS Productos: backend data renders and SKU search filters rows');
+
+  // Compare the browser write and both authoritative API/MySQL reads in the disposable CI stack.
+  assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.env.COMPOSE_PROJECT_NAME, 'businessflow-documents-ci');
+  assert.ok(process.env.MYSQL_ROOT_PASSWORD);
+  const readCatalogPrice = () => {
+    const result = spawnSync('docker', ['compose', 'exec', '-T', '-e', 'MYSQL_PWD', 'mysql',
+      'mysql', '-h', '127.0.0.1', '-uroot', '-sN', 'businessflow'], {
+      cwd: new URL('../../', import.meta.url),
+      env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
+      input: "SELECT price FROM product_entity WHERE sku='BF-QA-NAV-PROD';\n",
+      encoding: 'utf8', timeout: 15_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, 'Could not read the catalog fixture from isolated MySQL');
+    const rows = result.stdout.trim().split(/\r?\n/);
+    assert.equal(rows.length, 1);
+    return Number(rows[0]);
+  };
+  assert.equal(readCatalogPrice(), f.productPrice);
+  const fixturePrice = 1425.75;
+  try {
+    await productSearch.fill(f.sku);
+    const catalogRow = rowWith(page, f.sku);
+    await catalogRow.getByRole('button', { name: 'Editar', exact: true }).click();
+    const editing = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Cancelar', exact: true }) });
+    await editing.getByPlaceholder('Precio', { exact: true }).fill(String(fixturePrice));
+    const [updatedCatalog] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/products/' + catalogueItem.id) && r.request().method() === 'PUT'),
+      editing.getByRole('button', { name: 'Guardar', exact: true }).click(),
+    ]);
+    assert.ok(updatedCatalog.ok());
+    const apiPrice = (await api('/products', { token })).find(p => p.id === catalogueItem.id).price;
+    assert.equal(apiPrice, fixturePrice);
+    assert.equal(readCatalogPrice(), fixturePrice);
+  } finally {
+    await api('/products/' + catalogueItem.id, { method: 'PUT', token,
+      data: { name: f.product, sku: f.sku, price: f.productPrice } });
+    assert.equal(readCatalogPrice(), f.productPrice);
+  }
+  await reloadDiagnosticPage(page);
+  console.log('QA_CATALOG_DATA PASS browser edit persisted in MySQL product_entity and product fixture restored');
 
   await open('Inventario');
   await page.getByRole('heading', { name: 'Inventario', exact: true, level: 2 }).waitFor();

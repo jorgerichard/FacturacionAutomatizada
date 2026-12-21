@@ -110,3 +110,22 @@ jobs:
 
       - name: Validate debug override
         run: docker compose -f docker-compose.yml -f docker-compose.debug.yml config --quiet
+
+      - name: Catalog lab is opt-in in base and debug Compose
+        env:
+          COMPOSE_PROFILES: ''
+        run: |
+          set -euo pipefail
+          base=$(docker compose config --services)
+          debug=$(docker compose -f docker-compose.yml -f docker-compose.debug.yml config --services)
+          if grep -Fxq 'catalog-service' <<<"$base" || grep -Fxq 'catalog-service' <<<"$debug"; then
+            echo 'Catalog must not run without its optional profile.'
+            exit 1
+          fi
+          docker compose --profile catalog-lab config --services | grep -Fx 'catalog-service'
+          docker compose -f docker-compose.yml -f docker-compose.debug.yml --profile catalog-lab config --format json | python3 -c '
+          import json, sys
+          ports = json.load(sys.stdin)["services"]["catalog-service"]["ports"]
+          assert any(row.get("host_ip") == "127.0.0.1" and int(row["target"]) == 8083 for row in ports)
+          '
+          echo 'QA_CATALOG_PROFILE PASS catalog excluded by default and opt-in debug mapping remains loopback'

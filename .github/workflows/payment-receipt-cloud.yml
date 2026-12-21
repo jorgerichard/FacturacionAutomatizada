@@ -128,6 +128,13 @@ jobs:
           assert config["services"]["customer-service"]["environment"]["SPRING_JPA_HIBERNATE_DDL_AUTO"] == "validate"
           '
           docker compose --parallel 2 up -d --build smtp-sink
+          catalog_containers=$(docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+            --filter 'label=com.docker.compose.service=catalog-service' --format '{{.ID}}')
+          if [ -n "$catalog_containers" ]; then
+            echo 'The integration stack must not even create a Catalog stub container.'
+            exit 1
+          fi
+          echo 'QA_CATALOG_RUNTIME PASS no catalog-service container in the isolated default stack'
 
       - name: Verify the Customer migration applied on fresh MySQL
         run: |
