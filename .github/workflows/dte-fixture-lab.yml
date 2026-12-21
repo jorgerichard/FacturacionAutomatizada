@@ -1,0 +1,97 @@
+name: BusinessFlow DTE fixture lab
+
+on:
+  push:
+    branches:
+      - feature/dte-adapter-lab
+    paths:
+      - 'services/dte-service/**'
+      - '.github/workflows/dte-fixture-lab.yml'
+  pull_request:
+    branches:
+      - feature/dte-adapter-lab
+    paths:
+      - 'services/dte-service/**'
+      - '.github/workflows/dte-fixture-lab.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dte-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and test the standalone fixture service
+        run: mvn --batch-mode --no-transfer-progress -f services/dte-service/pom.xml verify
+      - name: Verify the packaged lab over loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=services/dte-service/target/dte-service-0.0.1-SNAPSHOT.jar
+          log="$RUNNER_TEMP/fixture-dte.log"
+          BUSINESSFLOW_DTE_PROVIDER=fixture java -jar "$jar" >"$log" 2>&1 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          uri=http://127.0.0.1:8098
+          for attempt in $(seq 1 30); do
+            if curl --noproxy '*' --fail --silent --max-time 1 "$uri/api/health" >"$RUNNER_TEMP/dte-health.json"; then
+              break
+            fi
+            if ! kill -0 "$app" 2>/dev/null; then
+              cat "$log" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          python3 - "$RUNNER_TEMP/dte-health.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as response:
+              assert json.load(response) == {'status':'UP', 'mode':'fixture', 'externalConnectivity':'DISABLED'}
+          PY
+          request='{"invoiceReference":"BF-FIXTURE-CI01","fixtureOnly":true}'
+          submit() {
+            curl --noproxy '*' -fsS --max-time 3 -H 'Content-Type: application/json' --data "$request" "$uri/internal/dte/mock/submissions"
+          }
+          first=$(submit)
+          again=$(submit)
+          fetched=$(curl --noproxy '*' -fsS --max-time 3 "$uri/internal/dte/mock/submissions/BF-FIXTURE-CI01")
+          test "$first" = "$again"
+          test "$first" = "$fetched"
+          python3 - "$first" <<'PY'
+          import json, sys
+          assert json.loads(sys.argv[1]) == {
+              'invoiceReference':'BF-FIXTURE-CI01', 'simulationId':'SIMULADO-BF-FIXTURE-CI01',
+              'status':'SIMULADO', 'mode':'fixture', 'officialDocument':False
+          }
+          PY
+          echo 'DTE_FIXTURE_HTTP PASS loopback health, exact replay and lookup; no official document'
+      - name: Verify disabled and real modes fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=services/dte-service/target/dte-service-0.0.1-SNAPSHOT.jar
+          verify_blocked() {
+            local provider="$1" bind="$2" reason="$3" rc=0
+            local log="$RUNNER_TEMP/dte-blocked-$provider-$bind.log"
+            if [[ "$provider" = default ]]; then
+              env -u BUSINESSFLOW_DTE_PROVIDER timeout 20 java -jar "$jar" --server.port=0 --server.address="$bind" >"$log" 2>&1 || rc=$?
+            else
+              BUSINESSFLOW_DTE_PROVIDER="$provider" timeout 20 java -jar "$jar" --server.port=0 --server.address="$bind" >"$log" 2>&1 || rc=$?
+            fi
+            if [[ "$rc" -eq 0 || "$rc" -eq 124 ]] || ! grep -q "$reason" "$log"; then
+              cat "$log" >&2
+              return 1
+            fi
+          }
+          verify_blocked default 127.0.0.1 DTE_FIXTURE_ONLY
+          verify_blocked real 127.0.0.1 DTE_FIXTURE_ONLY
+          verify_blocked fixture 0.0.0.0 DTE_FIXTURE_LOOPBACK_ONLY
+          echo 'DTE_FIXTURE_GUARD PASS default-disabled, real provider and non-loopback startup blocked'
