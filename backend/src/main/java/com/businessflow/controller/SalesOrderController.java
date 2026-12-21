@@ -8,6 +8,7 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import com.businessflow.service.InventoryService;
+import com.businessflow.salesaudit.SalesAuditOutbox;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -29,11 +30,14 @@ public class SalesOrderController {
     private final SalesOrderRepository orders;
     private final ProductRepository products;
     private final InventoryService inventory;
+    private final SalesAuditOutbox audit;
 
-    public SalesOrderController(SalesOrderRepository orders, ProductRepository products, InventoryService inventory) {
+    public SalesOrderController(SalesOrderRepository orders, ProductRepository products, InventoryService inventory,
+                                SalesAuditOutbox audit) {
         this.orders = orders;
         this.products = products;
         this.inventory = inventory;
+        this.audit = audit;
     }
 
     @GetMapping
@@ -99,6 +103,7 @@ public class SalesOrderController {
         }
         inventory.deductForConfirmedSale(order.getProductSku(), order.getQuantity());
         order.markConfirmedWithInventory();
+        audit.recordConfirmation(order);
         return Order.from(order);
     }
 
