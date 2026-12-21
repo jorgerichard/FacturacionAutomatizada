@@ -1,0 +1,73 @@
+name: BusinessFlow QA-097 - synthetic versioned restore rehearsal
+
+on:
+  push:
+    branches: [qa/synthetic-release-097]
+    paths:
+      - .github/workflows/businessflow-qa097.yml
+      - scripts/ci-qa097-versioned-restore.py
+
+permissions:
+  contents: read
+
+jobs:
+  versioned-synthetic-restore:
+    if: github.repository == 'jorgerichard/FacturacionAutomatizada' && github.ref == 'refs/heads/qa/synthetic-release-097'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DB_PASSWORD: qa097-only-database-password
+      MYSQL_ROOT_PASSWORD: qa097-only-root-password
+      RABBITMQ_PASSWORD: qa097-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: qa097-only-monitor-password
+      JWT_SECRET: qa097-only-fixture-jwt-not-for-real-environments
+      ADMIN_SERVER_PASSWORD: qa097-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: qa097-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: qa097-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: QA097-only-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: qa097-user@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: QA097-only-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      BUSINESSFLOW_KAFKA_SALES_ENABLED: 'false'
+      DOCUMENT_MAIL_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: e16be13e482c4bd213315197ec27e0c0f568b2de
+          path: qa097-baseline
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: 10e6dff1e2f2cb5d62de247e3c69687a27174621
+          path: qa097-candidate
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            qa097-baseline/backend/pom.xml
+            qa097-baseline/services/bff-service/pom.xml
+            qa097-candidate/backend/pom.xml
+            qa097-candidate/services/bff-service/pom.xml
+
+      - name: Prepare pinned synthetic application images
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/ci-qa097-versioned-restore.py
+          for path in qa097-baseline qa097-candidate; do
+            mvn --batch-mode --no-transfer-progress -f "$path/services/bff-service/pom.xml" -DskipTests package
+            mvn --batch-mode --no-transfer-progress -f "$path/backend/pom.xml" -DskipTests package
+          done
+
+      - name: Baseline, V7 upgrade and independent restoration of original snapshot
+        run: python3 -u scripts/ci-qa097-versioned-restore.py qa097-baseline qa097-candidate
