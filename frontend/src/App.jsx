@@ -1369,7 +1369,7 @@ function App() {
                     <p>Unidades repuestas: {saleCancellation.restoredQuantity}</p>
                     <p>Registrada: {saleCancellation.cancelledAt}</p>
                     <button type="button" onClick={() => setSaleCancellation(null)}>Cerrar registro</button>
-                  </aside>
+                  </aside>}
                   <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <thead style={{ background: '#0f172a' }}>
