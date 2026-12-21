@@ -1,6 +1,8 @@
 package com.businessflow.bff.document;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSString;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -13,6 +15,11 @@ import org.springframework.stereotype.Component;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.text.NumberFormat;
 import java.text.Normalizer;
 import java.time.Instant;
@@ -212,47 +219,109 @@ public class BusinessDocumentPdf {
     }
 
     public byte[] receipt(JsonNode data) throws IOException {
+        String title = "Comprobante interno de boleta";
+        String identifier = value(data, "id");
+        String invoiceId = value(data, "invoiceId");
         String customer = value(data, "customerName");
-        if ("Sin registro".equals(customer)) {
-            customer = value(data, "customerId");
+        String customerId = value(data, "customerId");
+        String registered = date(value(data, "createdAt"));
+        String status = receiptStatus(value(data, "status"));
+        String currency = value(data, "currency");
+        String printedAmount = amount(data.path("amount"));
+        if (printedAmount.length() > 40 && data.path("amount").isNumber()) {
+            printedAmount = data.path("amount").decimalValue().stripTrailingZeros().toEngineeringString();
         }
-        return render("Comprobante interno de boleta", List.of(
-                new Item("Identificador", value(data, "id")),
-                new Item("ID de factura asociada", value(data, "invoiceId")),
-                new Item("Cliente", customer),
-                new Item("Fecha de registro (Chile)", date(value(data, "createdAt"))),
-                new Item("Monto registrado", amount(data.path("amount")) + " " + value(data, "currency")),
-                new Item("Estado del registro", receiptStatus(value(data, "status")))
-        ));
-    }
-
-    private byte[] render(String title, List<Item> items) throws IOException {
+        String total = "Sin registro".equals(printedAmount) || "Sin registro".equals(currency)
+                ? printedAmount : printedAmount + " " + currency;
         try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream()) {
             document.getDocumentInformation().setTitle(title + " | BusinessFlow");
+            setReceiptIdentity(document, List.of(identifier, invoiceId, customer, customerId, registered,
+                    status, currency, total));
             PDPage page = new PDPage(PDRectangle.A4);
             document.addPage(page);
             PDFont regular = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
             PDFont bold = new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD);
+            float pageWidth = page.getMediaBox().getWidth();
+            float left = 42, right = pageWidth - left, bodyWidth = right - left;
             try (var out = new PDPageContentStream(document, page)) {
-                out.setNonStrokingColor(ACCENT);
-                out.addRect(0, 702, page.getMediaBox().getWidth(), 140);
-                out.fill();
-                text(out, bold, 12, 48, 785, Color.WHITE, "BUSINESSFLOW");
-                text(out, bold, 23, 48, 742, Color.WHITE, title);
-                float y = 665;
-                for (Item item : items) {
-                    text(out, bold, 10, 48, y, MUTED, item.label());
-                    for (String line : wrap(regular, item.value())) {
-                        y -= 18;
-                        text(out, regular, 12, 48, y, INK, line);
-                    }
-                    y -= 30;
+                box(out, NAVY, 0, 699, pageWidth, page.getMediaBox().getHeight() - 699);
+                box(out, new Color(73, 125, 227), 0, 695, pageWidth, 4);
+                text(out, bold, 12, left, 790, SKY, "BUSINESSFLOW");
+                text(out, bold, 33, left, 742, Color.WHITE, "Boleta interna");
+                text(out, regular, 11, left, 720, SKY, title);
+                rightText(out, regular, 10, right, 797, SKY, "Identificador interno");
+                int idSize = 15;
+                String safeIdentifier = safe(bold, identifier);
+                while (idSize > 9 && width(bold, idSize, safeIdentifier) > 225) idSize--;
+                rightText(out, bold, idSize, right, 777, Color.WHITE,
+                        single(bold, idSize, 225, safeIdentifier));
+                rightText(out, regular, 10, right, 752, SKY, "Estado del registro");
+                String stateLabel = single(bold, 12, 170, status);
+                float badgeWidth = width(bold, 12, stateLabel) + 30;
+                Color badge = switch (status) {
+                    case "Validado" -> new Color(220, 252, 231);
+                    case "Pendiente" -> new Color(254, 243, 199);
+                    default -> WASH;
+                };
+                Color badgeInk = switch (status) {
+                    case "Validado" -> new Color(22, 101, 52);
+                    case "Pendiente" -> new Color(146, 64, 14);
+                    default -> NAVY;
+                };
+                pill(out, badge, right - badgeWidth, 713, badgeWidth);
+                rightText(out, bold, 12, right - 15, 722, badgeInk, stateLabel);
+
+                box(out, WASH, left, 534, bodyWidth, 139);
+                box(out, ACCENT, left, 534, 3, 139);
+                text(out, bold, 11, 58, 648, MUTED, "Cliente");
+                customerLines(out, bold, customer, right - 74);
+                if (!"Sin registro".equals(customerId)) {
+                    text(out, regular, 10, 58, 546, MUTED,
+                            "ID interno de cliente: " + single(regular, 10, right - 170, customerId));
                 }
-                text(out, bold, 10, 48, 72, ACCENT, "Documento interno · No válido como DTE del SII");
-                text(out, regular, 9, 48, 55, MUTED, "Copia generada desde los datos registrados en BusinessFlow.");
+
+                box(out, WASH, left, 454, bodyWidth, 56);
+                box(out, RULE, 295, 465, 1, 34);
+                text(out, bold, 10, 58, 489, MUTED, "ID de factura asociada");
+                text(out, regular, 13, 58, 470, INK, single(regular, 13, 220, invoiceId));
+                text(out, bold, 10, 313, 489, MUTED, "Fecha de registro (Chile)");
+                text(out, regular, 13, 313, 470, INK, registered);
+
+                text(out, bold, 13, left, 412, INK, "Resumen del importe");
+                box(out, WASH, left, 346, bodyWidth, 44);
+                text(out, regular, 12, 58, 364, INK, "Moneda");
+                rightText(out, bold, 13, right - 16, 364, INK, single(bold, 13, 225, currency));
+                box(out, NAVY, right - 298, 214, 298, 91);
+                text(out, bold, 11, right - 280, 278, SKY, "Monto registrado");
+                money(out, bold, 28, right - 17, 240, 264, Color.WHITE, single(bold, 8, 260, total));
+
+                box(out, RULE, left, 87, bodyWidth, 1);
+                text(out, bold, 10, left, 70, ACCENT, "Documento interno · No válido como DTE del SII");
+                text(out, regular, 9, left, 54, MUTED, "Copia generada desde los datos registrados en BusinessFlow.");
             }
             document.save(bytes);
             return bytes.toByteArray();
+        }
+    }
+
+    // PDFBox normally uses the render time for the PDF trailer ID. The same stored
+    // receipt and renderer must instead produce identical download and attachment bytes.
+    private static void setReceiptIdentity(PDDocument document, List<String> displayedFields) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update("BusinessFlow:internal-receipt-layout-v2".getBytes(StandardCharsets.UTF_8));
+            for (String field : displayedFields) {
+                byte[] encoded = field.getBytes(StandardCharsets.UTF_8);
+                digest.update(ByteBuffer.allocate(4).putInt(encoded.length).array());
+                digest.update(encoded);
+            }
+            COSString id = new COSString(Arrays.copyOf(digest.digest(), 16));
+            COSArray identity = new COSArray();
+            identity.add(id);
+            identity.add(id);
+            document.getDocument().setDocumentID(identity);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", ex);
         }
     }
 
@@ -264,42 +333,6 @@ public class BusinessDocumentPdf {
         out.newLineAtOffset(x, y);
         out.showText(value);
         out.endText();
-    }
-
-    // Standard fonts preserve Spanish text. Substitute unsupported glyphs, and limit each value
-    // to the width and height reserved on the page, including words with no spaces.
-    private List<String> wrap(PDFont font, String value) throws IOException {
-        List<String> lines = new ArrayList<>();
-        String clean = Normalizer.normalize(value, Normalizer.Form.NFC).replaceAll("[\\p{C}\\s]+", " ").strip();
-        StringBuilder line = new StringBuilder();
-        float width = 0;
-        var chars = clean.codePoints().limit(256).iterator();
-        while (chars.hasNext()) {
-            String glyph = new String(Character.toChars(chars.nextInt()));
-            float glyphWidth;
-            try {
-                glyphWidth = font.getStringWidth(glyph) * .012f;
-            } catch (IllegalArgumentException ex) {
-                glyph = "?";
-                glyphWidth = font.getStringWidth(glyph) * .012f;
-            }
-            if (width + glyphWidth > 486) {
-                lines.add(line.toString().stripTrailing());
-                if (lines.size() == 2) {
-                    lines.set(1, lines.get(1) + "…");
-                    return lines;
-                }
-                line.setLength(0);
-                width = 0;
-            }
-            line.append(glyph);
-            width += glyphWidth;
-        }
-        if (clean.codePointCount(0, clean.length()) > 256) {
-            line.append('…');
-        }
-        lines.add(line.toString().strip());
-        return lines;
     }
 
     private static String value(JsonNode data, String key) {
@@ -333,6 +366,4 @@ public class BusinessDocumentPdf {
             default -> status;
         };
     }
-
-    private record Item(String label, String value) {}
 }

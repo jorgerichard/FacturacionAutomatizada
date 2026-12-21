@@ -316,8 +316,10 @@ jobs:
               attached = parts[0].get_payload(decode=True)
               downloaded = pdfs.pop(filename)
               assert attached.startswith(b"%PDF-"), f"{filename}: invalid PDF attachment"
-              # Each endpoint generates a separate PDF; PDFBox can assign a new
-              # document ID. Compare all rendered pages and extracted text.
+              if filename.startswith("boleta-"):
+                  assert attached == downloaded, "Boleta bytes differ between the download and the Mailpit attachment"
+                  print("QA_RECEIPT_PDF PASS independent HTTP download and Mailpit attachment have identical bytes", flush=True)
+              # The invoice can have an independent PDF trailer identity. Compare all pages and text for both.
               with tempfile.TemporaryDirectory() as folder:
                   root = Path(folder)
                   def fingerprint(label, data):
