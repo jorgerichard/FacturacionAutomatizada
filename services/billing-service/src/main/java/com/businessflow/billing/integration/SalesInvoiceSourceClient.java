@@ -66,7 +66,11 @@ public class SalesInvoiceSourceClient {
         }
     }
 
-    public record Source(Long id, String status, boolean inventoryApplied, BigDecimal total) { }
+    public record Source(Long id, String status, boolean inventoryApplied, BigDecimal total, Long customerId) {
+        public Source(Long id, String status, boolean inventoryApplied, BigDecimal total) {
+            this(id, status, inventoryApplied, total, null);
+        }
+    }
 
     public static final class SourceRejected extends RuntimeException {
         private final HttpStatus status;

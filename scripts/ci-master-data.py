@@ -183,6 +183,34 @@ def main():
     assert sql("businessflow", f"SELECT COUNT(*) FROM sales_order_entity WHERE quotation_id={int(stale['id'])};") == "0"
     print("QA_M4_QUOTATION PASS authoritative price snapshot, four concurrent conversions, one sale, stock only on confirmation, legacy preserved, roles")
 
+    # Canonical customer travels from quotation through sale into invoice.
+    registered = persisted["id"]
+    other = second["id"]
+    linked_body = {"customerId": registered, "customerName": "Nombre alterado", "productId": a["id"], "quantity": 1}
+    request("/quotations", "POST", {**linked_body, "customerId": 99999999}, admin, (404,))
+    request("/sales-orders", "POST", {**linked_body, "customerId": 99999999, "status":"Borrador"}, admin, (404,))
+    identified_quote = request("/quotations", "POST", linked_body, admin, (201,))[1]
+    assert identified_quote["customerId"] == registered and identified_quote["customerName"] == persisted["name"]
+    identified_sale = request(f"/quotations/{identified_quote['id']}/convert", "POST", None, admin)[1]
+    assert identified_sale["customerId"] == registered and identified_sale["customer"] == persisted["name"]
+    assert sql("businessflow", f"SELECT customer_id FROM sales_order_entity WHERE id={int(identified_sale['id'])};") == str(registered)
+    direct = request("/sales-orders", "POST", {**linked_body, "status":"Borrador"}, admin, (201,))[1]
+    assert direct["customerId"] == registered and direct["customer"] == persisted["name"]
+    request(f"/sales-orders/{identified_sale['id']}/confirm", "POST", None, admin)
+    issue = f"/invoices/from-sale/{identified_sale['id']}"
+    request(issue, "POST", {"customerId": other}, admin, (409,))
+    assert sql("businessflow", f"SELECT COUNT(*) FROM sales_order_entity WHERE id={int(identified_sale['id'])} AND invoice_reserved_customer_id IS NULL;") == "1"
+    assert sql("billing_db", "SELECT COUNT(*) FROM billing_invoices;") == "0"
+    invoice = request(issue, "POST", {"customerId": registered}, admin, (201,))[1]
+    assert invoice["customerId"] == registered and invoice["saleOrderId"] == identified_sale["id"]
+    assert invoice["total"] == identified_sale["total"] and invoice["paymentStatus"] == "Pendiente"
+    assert request(issue, "POST", {"customerId": registered}, admin)[1]["id"] == invoice["id"]
+    request(issue, "POST", {"customerId": other}, admin, (409,))
+    assert sql("billing_db", f"SELECT COUNT(*) FROM billing_invoices WHERE sale_order_id={int(identified_sale['id'])} AND customer_id={int(registered)};") == "1"
+    assert sql("receipt_db", "SELECT COUNT(*) FROM receipt_entity;") == "0"
+    print("QA_M4_CUSTOMER PASS verified customer ID/name, immutable quote-sale-invoice relationship, wrong buyer rejected before reservation, legacy/prospect preserved")
+
+
 
 if __name__ == "__main__":
     main()

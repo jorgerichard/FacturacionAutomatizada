@@ -3,7 +3,7 @@ import { buildApiUrl } from './api';
 import { downloadBusinessPdf } from './documentDownload';
 import DocumentMailButton from './DocumentMailButton';
 
-const initialOrder = { customerName: '', productId: '', quantity: '1', status: 'Borrador' };
+const initialOrder = { customerName: '', customerId: '', productId: '', quantity: '1', status: 'Borrador' };
 
 const navItems = [
   { key: 'overview', label: 'Resumen', icon: '📊' },
@@ -37,7 +37,7 @@ function App() {
   const [downloadingPdf, setDownloadingPdf] = useState('');
   const [documentMailAvailable, setDocumentMailAvailable] = useState(false);
   const [customerForm, setCustomerForm] = useState({ name: '', rut: '', email: '' });
-  const [quotationForm, setQuotationForm] = useState({ customerName: '', productId: '', quantity: '1' });
+  const [quotationForm, setQuotationForm] = useState({ customerName: '', customerId: '', productId: '', quantity: '1' });
   const [savingQuotation, setSavingQuotation] = useState(false);
   const [convertingQuotation, setConvertingQuotation] = useState(null);
   const quotationRequestInFlight = useRef(false);
@@ -455,7 +455,7 @@ function App() {
     setProducts([]);
     quotationsRevision.current += 1;
     setQuotations([]);
-    setQuotationForm({ customerName: '', productId: '', quantity: '1' });
+    setQuotationForm({ customerName: '', customerId: '', productId: '', quantity: '1' });
     invoiceRevision.current += 1;
     setInvoices([]);
     setInvoiceSaleId(null);
@@ -512,7 +512,7 @@ function App() {
       const response = await fetchWithAuth('/api/quotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...quotationForm, productId: Number(quotationForm.productId),
+        body: JSON.stringify({ ...quotationForm, customerId: quotationForm.customerId === 'prospect' ? null : Number(quotationForm.customerId), productId: Number(quotationForm.productId),
           quantity: Number(quotationForm.quantity) }),
       });
       if (!response?.ok) {
@@ -523,7 +523,7 @@ function App() {
       const created = await response.json();
       quotationsRevision.current += 1;
       setQuotations((current) => [created, ...current.filter(item => item.id !== created.id)]);
-      setQuotationForm({ customerName: '', productId: '', quantity: '1' });
+      setQuotationForm({ customerName: '', customerId: '', productId: '', quantity: '1' });
       setFeedback('Cotización registrada con precio de catálogo.');
     } catch (error) {
       handleApiError(error);
@@ -574,7 +574,7 @@ function App() {
       const response = await fetchWithAuth('/api/sales-orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...orderForm, productId: Number(orderForm.productId), quantity: Number(orderForm.quantity) }),
+        body: JSON.stringify({ ...orderForm, customerId: orderForm.customerId === 'prospect' ? null : Number(orderForm.customerId), productId: Number(orderForm.productId), quantity: Number(orderForm.quantity) }),
       });
       if (!response?.ok) {
         const details = await response?.json().catch(() => null);
@@ -690,7 +690,7 @@ function App() {
   const handleIssueSaleInvoice = async (event, order) => {
     event.preventDefault();
     if (!isAdmin || saleInvoiceInFlight.current || !order.inventoryApplied || order.status !== 'Confirmada') return;
-    const customerId = Number(saleInvoiceCustomerId);
+    const customerId = order.customerId == null ? Number(saleInvoiceCustomerId) : Number(order.customerId);
     if (!Number.isSafeInteger(customerId) || customerId <= 0 || !customers.some((item) => item.id === customerId)) {
       setStatusError('Selecciona un cliente registrado.');
       return;
@@ -1313,7 +1313,12 @@ function App() {
                     <h2 style={{ margin: 0, color: '#f8fafc' }}>Crear cotización</h2>
                     {!isAdmin && <span style={{ color: '#7c3aed', fontWeight: 700 }}>Solo administradores</span>}
                   </div>
-                  <input required maxLength={255} disabled={!isAdmin || savingQuotation} value={quotationForm.customerName} onChange={(event) => setQuotationForm({ ...quotationForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
+                  <select required aria-label="Cliente de la cotización" disabled={!isAdmin || savingQuotation} value={quotationForm.customerId} onChange={event => setQuotationForm({ ...quotationForm, customerId: event.target.value, customerName: '' })} style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }}>
+                    <option value="">Selecciona cliente registrado</option>
+                    {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
+                    <option value="prospect">Prospecto / sin registrar</option>
+                  </select>
+                  {quotationForm.customerId === 'prospect' && <input required maxLength={255} disabled={!isAdmin || savingQuotation} value={quotationForm.customerName} onChange={event => setQuotationForm({ ...quotationForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }} />}
                   <select required aria-label="Producto de la cotización" disabled={!isAdmin || savingQuotation} value={quotationForm.productId} onChange={(event) => setQuotationForm({ ...quotationForm, productId: event.target.value })} style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }}>
                     <option value="">Selecciona un producto</option>
                     {products.map(product => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}
@@ -1412,7 +1417,12 @@ function App() {
                     {isAdmin && showOrderForm && (
                       <form onSubmit={handleCreateOrder} style={{ marginTop: '1rem', display: 'grid', gap: '0.8rem', border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '14px', padding: '1rem', background: '#111827' }}>
                         <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
-                          <input required maxLength={255} value={orderForm.customerName} onChange={(event) => setOrderForm({ ...orderForm, customerName: event.target.value })} placeholder="Cliente" style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                          <select required aria-label="Cliente de la orden" value={orderForm.customerId} onChange={event => setOrderForm({ ...orderForm, customerId: event.target.value, customerName: '' })} style={{ padding: '0.85rem', borderRadius: '12px', background: '#0f172a', color: '#e2e8f0' }}>
+                            <option value="">Selecciona cliente registrado</option>
+                            {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
+                            <option value="prospect">Prospecto / sin registrar</option>
+                          </select>
+                          {orderForm.customerId === 'prospect' && <input required maxLength={255} value={orderForm.customerName} onChange={event => setOrderForm({ ...orderForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.85rem', borderRadius: '12px', background: '#0f172a', color: '#e2e8f0' }} />}
                           <select required aria-label="Producto de la orden" value={orderForm.productId} onChange={(event) => setOrderForm({ ...orderForm, productId: event.target.value })} style={{ width: '100%', padding: '0.85rem', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}>
                             <option value="">Selecciona un producto</option>
                             {products.map((product) => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}
@@ -1487,14 +1497,16 @@ function App() {
                                     ? <form onSubmit={(event) => handleIssueSaleInvoice(event, order)}>
                                         <label>
                                           Cliente registrado
-                                          <select required value={saleInvoiceCustomerId} disabled={issuingSaleInvoice}
+                                          <select required value={saleInvoiceCustomerId} disabled={issuingSaleInvoice || order.customerId != null}
                                             onChange={(event) => setSaleInvoiceCustomerId(event.target.value)}>
                                             <option value="">Selecciona un cliente</option>
-                                            {customers.map((customer) => <option key={customer.id} value={customer.id}>
+                                            {customers.filter(customer => order.customerId == null || customer.id === order.customerId).map((customer) => <option key={customer.id} value={customer.id}>
                                               {customer.name} ({customer.rut})
                                             </option>)}
                                           </select>
                                         </label>
+                                        {order.customerId == null && <p>Venta sin cliente vinculado: confirma el comprador registrado antes de emitir.</p>}
+                                        {order.customerId != null && <p>Cliente vinculado a la venta. No se puede cambiar al facturar.</p>}
                                         {customers.length === 0 && <p>Registra un cliente antes de facturar.</p>}
                                         <p>Se emitirá como pendiente. No envía correos ni vuelve a descontar stock.</p>
                                         <button type="submit" disabled={issuingSaleInvoice || !saleInvoiceCustomerId}>Confirmar emisión interna</button>
@@ -1502,7 +1514,7 @@ function App() {
                                           onClick={() => { setInvoiceSaleId(null); setSaleInvoiceCustomerId(''); }}>Cancelar emisión</button>
                                       </form>
                                     : <button type="button" disabled={issuingSaleInvoice}
-                                        onClick={() => { setInvoiceSaleId(order.id); setSaleInvoiceCustomerId(''); }}>
+                                        onClick={() => { setInvoiceSaleId(order.id); setSaleInvoiceCustomerId(order.customerId == null ? '' : String(order.customerId)); }}>
                                         Emitir factura interna
                                       </button>
                                   : 'No emitida'}

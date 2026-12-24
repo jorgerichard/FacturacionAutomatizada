@@ -88,6 +88,9 @@ public class InvoiceService {
         }
         // Always verify the caller and source with the admin-protected backend, including on replay.
         var sale = salesSource.requireConfirmed(saleId, authorization);
+        if (sale.customerId() != null && !customerId.equals(sale.customerId())) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "La factura debe pertenecer al cliente registrado de la venta.");
+        }
         var available = invoiceRepository.findBySaleOrderId(saleId);
         if (available.isPresent()) return reuseSaleInvoice(available.get(), customerId);
 
@@ -99,8 +102,8 @@ public class InvoiceService {
         // A claim survives timeouts/rollbacks in Billing and never releases automatically.
         // Validate the canonical amount and customer before claiming the row.
         var reservedSale = salesSource.reserveForInvoice(saleId, customer.id(), authorization);
-        if (reservedSale.total().compareTo(sale.total()) != 0) {
-            throw new SourceRejected(HttpStatus.CONFLICT, "El importe reservado no coincide con la venta inicial.");
+        if (reservedSale.total().compareTo(sale.total()) != 0 || !java.util.Objects.equals(reservedSale.customerId(), sale.customerId())) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "El origen reservado no coincide con la venta inicial.");
         }
         // Serialize allocation and recheck after the lock; the unique database key is a second guard.
         var sequence = lockInvoiceSequence();

@@ -185,7 +185,8 @@ async function runNavigationSmoke(page, nav, token) {
   await open('Ventas');
   await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
   await page.getByRole('button', { name: 'Crear nueva orden' }).click();
-  await page.getByPlaceholder('Cliente', { exact: true }).fill(f.salesCustomer);
+  await page.getByRole('combobox', { name: 'Cliente de la orden' }).selectOption('prospect');
+    await page.getByPlaceholder('Cliente', { exact: true }).fill(f.salesCustomer);
   await page.getByRole('combobox', { name: 'Producto de la orden' }).selectOption({ label: `${f.product} (${f.sku})` });
   await page.getByPlaceholder('Cantidad', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Registrar orden' }).click();
@@ -197,9 +198,9 @@ async function runNavigationSmoke(page, nav, token) {
 
   await open('Cotizaciones');
   await page.getByRole('heading', { name: 'Crear cotización', exact: true }).waitFor();
-  const quoteCustomer = 'Cotización navegación QA';
+  const quoteCustomer = f.updatedCustomer;
   const quoteForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Crear cotización' }) });
-  await quoteForm.getByPlaceholder('Cliente', { exact: true }).fill(quoteCustomer);
+  await quoteForm.getByRole('combobox', { name: 'Cliente de la cotización' }).selectOption(String(created.id));
   await quoteForm.getByRole('combobox', { name: 'Producto de la cotización' }).selectOption(String(catalogueItem.id));
   await quoteForm.getByPlaceholder('Cantidad', { exact: true }).fill('2');
   const [quoteResponse] = await Promise.all([
@@ -209,6 +210,7 @@ async function runNavigationSmoke(page, nav, token) {
   assert.equal(quoteResponse.status(), 201);
   const quote = await quoteResponse.json();
   assert.equal(quote.total, f.productPrice * 2);
+  assert.equal(quote.customerId, created.id);
   const beforeStock = (await api('/inventory', { token })).find(x => x.sku === f.sku).stock;
   const [converted] = await Promise.all([
     page.waitForResponse(r => r.url().endsWith('/api/quotations/' + quote.id + '/convert') && r.request().method() === 'POST'),
@@ -217,6 +219,7 @@ async function runNavigationSmoke(page, nav, token) {
   assert.equal(converted.status(), 200);
   const sale = await converted.json();
   assert.equal(sale.quotationId, quote.id);
+  assert.equal(sale.customerId, created.id);
   await rowWith(page, quoteCustomer).getByRole('cell', { name: 'Borrador', exact: true }).waitFor();
   await rowWith(page, quoteCustomer).getByRole('cell', { name: 'Cotización #' + quote.id, exact: true }).waitFor();
   assert.equal((await api('/inventory', { token })).find(x => x.sku === f.sku).stock, beforeStock);
@@ -382,6 +385,7 @@ async function verifySalesOrder(browser, token, attempt, operatorToken) {
     await openSales();
     await page.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
     await page.getByRole('button', { name: 'Crear nueva orden' }).click();
+    await page.getByRole('combobox', { name: 'Cliente de la orden' }).selectOption('prospect');
     await page.getByPlaceholder('Cliente', { exact: true }).fill(customer);
     await page.getByRole('combobox', { name: 'Producto de la orden' }).selectOption(String(product.id));
     await page.getByPlaceholder('Cantidad', { exact: true }).fill('3');

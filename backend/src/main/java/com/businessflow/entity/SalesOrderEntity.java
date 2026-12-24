@@ -19,6 +19,9 @@ public class SalesOrderEntity {
     @Column(name = "quotation_id", unique = true)
     private Long quotationId;
 
+    @Column(name = "customer_id")
+    private Long customerId;
+
     @Column(name = "customer_name", nullable = false)
     private String customerName;
 
@@ -73,14 +76,22 @@ public class SalesOrderEntity {
         this.cancellationGuardEnabled = true;
     }
 
-    public static SalesOrderEntity fromQuotation(Long quotationId, String customer, Long productId,
+    public static SalesOrderEntity forBuyer(Long customerId, String customer, Long productId, String productName,
+                                           String sku, int quantity, BigDecimal unitPrice, BigDecimal total, String status) {
+        var sale = new SalesOrderEntity(customer, productId, productName, sku, quantity, unitPrice, total, status);
+        sale.customerId = customerId;
+        return sale;
+    }
+
+    public static SalesOrderEntity fromQuotation(Long quotationId, Long customerId, String customer, Long productId,
                                                 String productName, String sku, int quantity,
                                                 BigDecimal unitPrice, BigDecimal total) {
-        var sale = new SalesOrderEntity(customer, productId, productName, sku, quantity, unitPrice, total, "Borrador");
+        var sale = forBuyer(customerId, customer, productId, productName, sku, quantity, unitPrice, total, "Borrador");
         sale.quotationId = quotationId;
         return sale;
     }
 
+    public Long getCustomerId() { return customerId; }
     public Long getQuotationId() { return quotationId; }
     public Long getId() { return id; }
     public String getCustomerName() { return customerName; }

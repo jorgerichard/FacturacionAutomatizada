@@ -50,6 +50,9 @@ public class SalesInvoiceSourceController {
         var order = orders.lockById(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la orden."));
         Source source = eligible(order);
+        if (order.getCustomerId() != null && !order.getCustomerId().equals(customerId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La factura debe pertenecer al cliente registrado de la venta.");
+        }
         if (order.getInvoiceReservedCustomerId() == null) {
             order.reserveInvoiceCustomer(customerId, LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS));
         } else if (!order.getInvoiceReservedCustomerId().equals(customerId)) {
@@ -70,7 +73,7 @@ public class SalesInvoiceSourceController {
                 || BigDecimal.valueOf(billingTotal).compareTo(total) != 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El monto confirmado no es facturable sin pérdida.");
         }
-        return new Source(order.getId(), order.getStatus(), order.isInventoryApplied(), total);
+        return new Source(order.getId(), order.getStatus(), order.isInventoryApplied(), total, order.getCustomerId());
     }
 
     @ExceptionHandler(ResponseStatusException.class)
@@ -80,5 +83,5 @@ public class SalesInvoiceSourceController {
 
     public record ReservationRequest(BigDecimal customerId) { }
 
-    public record Source(Long id, String status, boolean inventoryApplied, BigDecimal total) { }
+    public record Source(Long id, String status, boolean inventoryApplied, BigDecimal total, Long customerId) { }
 }

@@ -83,6 +83,17 @@ class InvoiceServiceTest {
     }
 
     @Test
+    void linkedBuyerMismatchIsRejectedBeforeCustomerLookupOrReservation() {
+        when(salesSource.requireConfirmed(18L, "Bearer session"))
+                .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true, new BigDecimal("1250"), 7L));
+        var rejected = assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.issueFromSale(18L, 8L, "Bearer session"));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, rejected.status());
+        verify(salesSource, never()).reserveForInvoice(18L, 8L, "Bearer session");
+        verifyNoInteractions(invoiceRepository, sequenceRepository, customerClient, eventPublisher, paymentEvents);
+    }
+
+    @Test
     void retriesReturnOneExistingInvoiceAndRejectChangingTheRegisteredCustomer() {
         when(salesSource.requireConfirmed(18L, "Bearer session"))
                 .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true, new BigDecimal("1250")));

@@ -32,7 +32,7 @@ class QuotationControllerTest {
 
     @Test
     void shouldReturnQuotations() throws Exception {
-        given(quotationService.listQuotations()).willReturn(List.of(new QuotationResponse(1L, "Acme SpA", "Monitor 24", 2, new BigDecimal("379980.0000"), 1L, "MON-24", new BigDecimal("189990.0000"), null, true)));
+        given(quotationService.listQuotations()).willReturn(List.of(new QuotationResponse(1L, "Acme SpA", "Monitor 24", 2, new BigDecimal("379980.0000"), 1L, "MON-24", new BigDecimal("189990.0000"), null, true, null)));
 
         mockMvc.perform(get("/api/quotations"))
                 .andExpect(status().isOk())
@@ -41,7 +41,7 @@ class QuotationControllerTest {
 
     @Test
     void shouldCreateQuotation() throws Exception {
-        given(quotationService.createQuotation(any(QuotationCreateRequest.class))).willReturn(new QuotationResponse(2L, "Acme SpA", "Notebook", 3, new BigDecimal("300000.0000"), 2L, "NOTE", new BigDecimal("100000.0000"), null, true));
+        given(quotationService.createQuotation(any(QuotationCreateRequest.class))).willReturn(new QuotationResponse(2L, "Acme SpA", "Notebook", 3, new BigDecimal("300000.0000"), 2L, "NOTE", new BigDecimal("100000.0000"), null, true, null));
 
         mockMvc.perform(post("/api/quotations")
                         .contentType(MediaType.APPLICATION_JSON)

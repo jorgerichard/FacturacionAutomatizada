@@ -15,6 +15,7 @@ public class QuotationEntity {
     private Long id;
 
     private String customerName;
+    private Long customerId;
     private String productName;
     private Integer quantity;
     private Double total;
@@ -35,15 +36,17 @@ public class QuotationEntity {
         this.total = total;
     }
 
-    public QuotationEntity(String customerName, Long productId, String productName, String productSku,
+    public QuotationEntity(Long customerId, String customerName, Long productId, String productName, String productSku,
                            Integer quantity, BigDecimal unitPrice, BigDecimal quotedTotal) {
         this(customerName, productName, quantity, quotedTotal.doubleValue());
+        this.customerId = customerId;
         this.productId = productId;
         this.productSku = productSku;
         this.unitPrice = unitPrice;
         this.quotedTotal = quotedTotal;
     }
 
+    public Long getCustomerId() { return customerId; }
     public Long getProductId() { return productId; }
     public String getProductSku() { return productSku; }
     public BigDecimal getUnitPrice() { return unitPrice; }

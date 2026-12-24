@@ -24,11 +24,14 @@ public class QuotationService {
     private final QuotationRepository quotations;
     private final ProductRepository products;
     private final SalesOrderRepository orders;
+    private final RegisteredCustomerLookup customers;
 
-    public QuotationService(QuotationRepository quotations, ProductRepository products, SalesOrderRepository orders) {
+    public QuotationService(QuotationRepository quotations, ProductRepository products, SalesOrderRepository orders,
+                            RegisteredCustomerLookup customers) {
         this.quotations = quotations;
         this.products = products;
         this.orders = orders;
+        this.customers = customers;
     }
 
     @Transactional(readOnly = true)
@@ -43,7 +46,7 @@ public class QuotationService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public QuotationResponse createQuotation(QuotationCreateRequest request) {
         if (request == null) throw badRequest("Cotización requerida.");
-        String customer = MasterDataValidation.required(request.customerName(), "Cliente");
+        var buyer = customers.resolve(request.customerId(), request.customerName());
         long productId;
         int quantity;
         try {
@@ -67,7 +70,7 @@ public class QuotationService {
         } catch (ArithmeticException ex) {
             throw badRequest("Importe excede la precisión admitida.");
         }
-        return toResponse(quotations.save(new QuotationEntity(customer, productId, name, sku, quantity, price, total)), null);
+        return toResponse(quotations.save(new QuotationEntity(buyer.id(), buyer.name(), productId, name, sku, quantity, price, total)), null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -78,10 +81,11 @@ public class QuotationService {
         var existing = orders.findByQuotationId(id);
         if (existing.isPresent()) return existing.get();
         if (!verifiedSnapshot(quote)) throw conflict("Cotización histórica sin precio y producto verificables. Crea una nueva.");
+        if (quote.getCustomerId() != null) customers.require(quote.getCustomerId());
         var product = products.lockById(quote.getProductId()).orElseThrow(() ->
                 conflict("Producto de la cotización no encontrado."));
         if (!quote.getProductSku().equals(product.getSku())) throw conflict("El SKU cambió; crea una nueva cotización.");
-        return orders.saveAndFlush(SalesOrderEntity.fromQuotation(id, quote.getCustomerName(),
+        return orders.saveAndFlush(SalesOrderEntity.fromQuotation(id, quote.getCustomerId(), quote.getCustomerName(),
                 quote.getProductId(), quote.getProductName(), quote.getProductSku(),
                 quote.getQuantity(), quote.getUnitPrice(), quote.getQuotedTotal()));
     }
@@ -101,7 +105,7 @@ public class QuotationService {
         BigDecimal total = q.getQuotedTotal() != null ? q.getQuotedTotal()
                 : q.getTotal() != null && Double.isFinite(q.getTotal()) ? BigDecimal.valueOf(q.getTotal()) : null;
         return new QuotationResponse(q.getId(), q.getCustomerName(), q.getProductName(), q.getQuantity(), total,
-                q.getProductId(), q.getProductSku(), q.getUnitPrice(), saleId, saleId == null && verifiedSnapshot(q));
+                q.getProductId(), q.getProductSku(), q.getUnitPrice(), saleId, saleId == null && verifiedSnapshot(q), q.getCustomerId());
     }
 
     private ResponseStatusException badRequest(String message) {

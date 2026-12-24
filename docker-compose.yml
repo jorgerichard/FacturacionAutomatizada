@@ -381,6 +381,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: mysql
       DB_URL: "jdbc:mysql://mysql:3306/businessflow?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      CUSTOMER_SERVICE_URL: ${CUSTOMER_SERVICE_URL:-http://customer-service:8082}
       DB_USERNAME: ${DB_USERNAME:-businessflow}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}

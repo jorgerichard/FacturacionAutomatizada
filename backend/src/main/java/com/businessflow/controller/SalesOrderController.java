@@ -15,6 +15,7 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import com.businessflow.service.InventoryService;
+import com.businessflow.service.RegisteredCustomerLookup;
 import com.businessflow.salesaudit.SalesAuditOutbox;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.data.domain.Sort;
@@ -39,14 +40,17 @@ public class SalesOrderController {
     private final InventoryService inventory;
     private final SalesAuditOutbox audit;
     private final SalesOrderCancellationRepository cancellations;
+    private final RegisteredCustomerLookup customers;
 
     public SalesOrderController(SalesOrderRepository orders, ProductRepository products, InventoryService inventory,
-                                SalesAuditOutbox audit, SalesOrderCancellationRepository cancellations) {
+                                SalesAuditOutbox audit, SalesOrderCancellationRepository cancellations,
+                                RegisteredCustomerLookup customers) {
         this.orders = orders;
         this.products = products;
         this.inventory = inventory;
         this.audit = audit;
         this.cancellations = cancellations;
+        this.customers = customers;
     }
 
     @GetMapping
@@ -59,10 +63,8 @@ public class SalesOrderController {
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Order create(@RequestBody Create request) {
-        String customer = request.customerName() == null ? "" : request.customerName().trim();
-        if (customer.isBlank() || customer.length() > 255) {
-            throw badRequest("Ingresa un cliente de hasta 255 caracteres.");
-        }
+        if (request == null) throw badRequest("Orden requerida.");
+        var buyer = customers.resolve(request.customerId(), request.customerName());
         if (!"Borrador".equals(request.status())) {
             throw badRequest("Las órdenes nuevas se guardan como borrador. Luego confirma explícitamente para descontar stock.");
         }
@@ -94,7 +96,7 @@ public class SalesOrderController {
         } catch (ArithmeticException ex) {
             throw badRequest("El importe excede la precisión admitida para registrar la orden.");
         }
-        return Order.from(orders.save(new SalesOrderEntity(customer, productId, product.getName(),
+        return Order.from(orders.save(SalesOrderEntity.forBuyer(buyer.id(), buyer.name(), productId, product.getName(),
                 product.getSku(), quantity, unitPrice, total, request.status())));
     }
 
@@ -199,16 +201,16 @@ public class SalesOrderController {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
     }
 
-    public record Create(String customerName, BigDecimal productId, BigDecimal quantity, String status) { }
+    public record Create(String customerName, BigDecimal productId, BigDecimal quantity, String status, BigDecimal customerId) { }
     public record Order(Long id, String customer, Long productId, String product, String sku,
-                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied, boolean cancellationEligible, boolean invoiceReserved, Long quotationId) {
+                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied, boolean cancellationEligible, boolean invoiceReserved, Long quotationId, Long customerId) {
         static Order from(SalesOrderEntity e) {
             return new Order(e.getId(), e.getCustomerName(), e.getProductId(), e.getProductName(),
                     e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus(), e.isInventoryApplied(),
                     e.getInvoiceReservedCustomerId() == null && (("Borrador".equals(e.getStatus()) && !e.isInventoryApplied())
                             || ("Confirmada".equals(e.getStatus()) && e.isCancellationGuardEnabled()
                             && e.isInventoryApplied() && e.getStockItemId() != null)),
-                    e.getInvoiceReservedCustomerId() != null, e.getQuotationId());
+                    e.getInvoiceReservedCustomerId() != null, e.getQuotationId(), e.getCustomerId());
         }
     }
 }
