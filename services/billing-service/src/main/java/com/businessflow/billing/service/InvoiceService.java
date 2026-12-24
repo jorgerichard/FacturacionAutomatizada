@@ -130,8 +130,10 @@ public class InvoiceService {
         sequence.setNextValue(nextNumber + 1);
         invoiceSequenceRepository.save(sequence);
         String number = String.format("FAC-%05d", nextNumber);
+        Instant issued = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         InvoiceEntity entity = new InvoiceEntity(customer.id(), customer.name(), number,
-                "Pendiente", total, "Pendiente", CollectionsCalendar.day(Instant.now()).plusDays(15).format(CollectionsCalendar.DUE_FORMAT));
+                "Pendiente", total, "Pendiente", CollectionsCalendar.day(issued).plusDays(15).format(CollectionsCalendar.DUE_FORMAT));
+        entity.recordIssuance(java.time.LocalDateTime.ofInstant(issued, java.time.ZoneOffset.UTC));
         if (saleId != null) entity.linkToSaleOrder(saleId);
         return invoiceRepository.save(entity);
     }
@@ -203,7 +205,7 @@ public class InvoiceService {
         if (request == null || request.customerId() == null || request.customerId() <= 0) {
             throw new IllegalArgumentException("El customerId es obligatorio");
         }
-        if (request.total() == null || request.total() <= 0) {
+        if (request.total() == null || !Double.isFinite(request.total()) || request.total() <= 0) {
             throw new IllegalArgumentException("El total debe ser mayor que cero");
         }
     }

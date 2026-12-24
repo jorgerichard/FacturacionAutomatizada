@@ -1011,6 +1011,32 @@ try {
     await verifySalesStockDeduction(browser, token, attempt, operatorToken, operatorPage);
     await verifyInvoiceFromSale(browser, token, attempt, operatorToken, operatorPage);
     await verifyTotalSaleCancellation(browser, token, attempt, operatorToken);
+    // As a USER, verify the new panel against real Billing data, not front-end mock totals.
+    await operatorPage.getByRole('navigation').getByRole('button', { name: /Reportes/ }).click();
+    await operatorPage.getByRole('heading', { name: 'Reporte de facturas y cobranzas' }).waitFor();
+    const reportButton = operatorPage.getByRole('button', { name: 'Consultar facturas y cobros' });
+    const [issuedReportResponse] = await Promise.all([
+      operatorPage.waitForResponse(r => r.url().includes('/api/invoices/report?') && r.request().method() === 'GET'),
+      reportButton.click()
+    ]);
+    assert.equal(issuedReportResponse.status(), 200);
+    const issuedReport = await issuedReportResponse.json();
+    assert.ok(issuedReport.totalRows > 0);
+    await operatorPage.locator('[aria-label="Total documental del período"]').waitFor();
+    assert.ok((await operatorPage.locator('[aria-label="Total documental del período"]').innerText()).includes(String(issuedReport.total.count)));
+    await operatorPage.getByRole('combobox', { name: 'Tipo de reporte documental' }).selectOption('Pago');
+    const [paidReportResponse] = await Promise.all([
+      operatorPage.waitForResponse(r => r.url().includes('/api/invoices/report?') && r.request().method() === 'GET'),
+      reportButton.click()
+    ]);
+    assert.equal(paidReportResponse.status(), 200);
+    const paidReport = await paidReportResponse.json();
+    assert.ok(paidReport.rows.some(row => row.invoiceId === invoice.id));
+    assert.equal(paidReport.total.count, paidReport.byStatus.Pagada.count);
+    await operatorPage.locator('[aria-label="Total documental del período"]').waitFor();
+    assert.ok((await operatorPage.locator('[aria-label="Total documental del período"]').innerText()).includes('Cobrado'));
+    console.log('QA_HU17_DOCUMENT_UI PASS operator consulted issued receipts separately from first registered payments');
+
     await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
     await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
     assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);

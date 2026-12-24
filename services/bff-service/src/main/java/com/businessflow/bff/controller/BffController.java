@@ -337,6 +337,23 @@ public class BffController {
                 .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
+    @GetMapping("/invoices/report")
+    public Mono<ResponseEntity<Object>> invoiceReport(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestParam String from, @RequestParam String to,
+            @RequestParam(defaultValue = "0") Long customerId,
+            @RequestParam(defaultValue = "Emision") String basis,
+            @RequestParam(defaultValue = "Todos") String status,
+            @RequestParam(defaultValue = "0") int page) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        return webClient.get()
+                .uri("http://gateway-service:8080/api/invoices/report?from={from}&to={to}&customerId={customerId}&basis={basis}&status={status}&page={page}",
+                        from, to, customerId, basis, status, page)
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
     @GetMapping("/invoices")
     public Mono<ResponseEntity<Object>> invoices(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();

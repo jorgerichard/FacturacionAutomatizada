@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { buildApiUrl } from './api';
 import { downloadBusinessPdf } from './documentDownload';
 import DocumentMailButton from './DocumentMailButton';
+import InvoiceCommercialReport from './InvoiceCommercialReport';
 
 const initialOrder = { customerName: '', customerId: '', productId: '', quantity: '1', status: 'Borrador' };
 
@@ -1819,6 +1820,9 @@ function App() {
                 )}
               </section>
             ) : null}
+
+            {activeView === 'reports' && <InvoiceCommercialReport customers={customers}
+              fetchWithAuth={fetchWithAuth} initialFilters={initialReportFilter} />}
 
             {activeView === 'receipts' ? (
               <>

@@ -1,7 +1,7 @@
 """M3 master-data and basic role contract on disposable MySQL; never use real data."""
 import concurrent.futures
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import os
 import subprocess
@@ -243,6 +243,75 @@ def main():
     final = request(report_path, token=admin)[1]
     assert final["undatedCount"] == 1 and final["confirmedTotal"] == 130
     print("QA_HU17_SALES PASS confirmed UTC timestamp, Chile range, customer/status filters, cancellation separated, legacy excluded, totals reconciled")
+
+    # Document reports use the actual issuance date, independent of the first recorded payment.
+    # Fixture dates/legacy rows are manipulated only in this disposable CI database.
+    issued_path = f"/invoices/report?from={today}&to={today}"
+    pay_path = issued_path + "&basis=Pago"
+    request(issued_path, expected=(401,))
+    request(issued_path, token="invalid-token", expected=(401,), base=GATEWAY)
+    request(issued_path + "&basis=Pago&status=Vencida", token=user, expected=(400,))
+    request(f"/invoices/report?from={today}&to={yesterday}", token=user, expected=(400,))
+
+    def new_invoice(customer, amount):
+        return request("/invoices", "POST", {"customerId":customer,"total":amount}, admin, (201,))[1]
+
+    due = new_invoice(other, 200)
+    today_due = new_invoice(registered, 300)
+    unknown_due = new_invoice(registered, 400)
+    earlier_paid = new_invoice(registered, 600)
+    payment = f"/invoices/{earlier_paid['id']}/payment-status"
+    ids = [invoice["id"], due["id"], today_due["id"], unknown_due["id"], earlier_paid["id"]]
+    assert sql("billing_db", "SELECT COUNT(*) FROM billing_invoices WHERE issued_at IS NOT NULL;") == "5"
+    boundary = datetime.combine(today, datetime.min.time(), tzinfo=ZoneInfo("America/Santiago")).astimezone(timezone.utc)
+    previous_utc = (boundary - timedelta(microseconds=1)).strftime("%Y-%m-%d %H:%M:%S.%f")
+    current_utc = boundary.strftime("%Y-%m-%d %H:%M:%S.%f")
+    sql("billing_db", f"UPDATE billing_invoices SET issued_at='{previous_utc}' WHERE id={int(earlier_paid['id'])};")
+    sql("billing_db", f"UPDATE billing_invoices SET issued_at='{current_utc}',due_date='{yesterday.strftime('%d/%m/%Y')}' WHERE id={int(due['id'])};")
+    sql("billing_db", f"UPDATE billing_invoices SET due_date='{today.strftime('%d/%m/%Y')}' WHERE id={int(today_due['id'])};")
+    sql("billing_db", f"UPDATE billing_invoices SET due_date='31/02/2026' WHERE id={int(unknown_due['id'])};")
+    sql("billing_db", f"INSERT INTO billing_invoices(number,customer_id,customer_name,total,payment_status,status) VALUES ('QA-LEGACY-ISSUED',{int(registered)},'Legacy QA',500,'Pendiente','Pendiente'),('QA-LEGACY-PAID',{int(registered)},'Legacy QA',700,'Pagada','Pendiente');")
+    request(payment, "PUT", {"paymentStatus":"Pagada"}, admin)
+    request(payment, "PUT", {"paymentStatus":"Pagada"}, admin)
+    result = request(issued_path, token=user)[1]
+    assert result["totalRows"] == 4 and result["total"]["knownAmount"] == 1030
+    assert result["total"]["invalidAmountCount"] == 0 and result["undatedCount"] == 2
+    assert result["byStatus"]["Pendiente"]["knownAmount"] == 430
+    assert result["byStatus"]["Vencida"]["knownAmount"] == 200
+    assert result["byStatus"]["Sin vencimiento válido"]["knownAmount"] == 400
+    assert result["byStatus"]["Pagada"]["count"] == 0
+    assert {r["invoiceId"] for r in result["rows"]} == {invoice["id"], due["id"], today_due["id"], unknown_due["id"]}
+    assert all(r["date"].endswith("Z") for r in result["rows"])
+    filtered = request(issued_path + f"&customerId={other}&status=Vencida", token=admin)[1]
+    assert filtered["totalRows"] == 1 and filtered["total"]["knownAmount"] == 200
+    assert filtered["rows"][0]["invoiceId"] == due["id"]
+    assert request(issued_path + "&page=1", token=user)[1]["rows"] == []
+    negative = request(issued_path + "&customerId=999999999", token=user)[1]
+    assert negative["totalRows"] == 0 and negative["total"]["knownAmount"] == 0
+    past = request(f"/invoices/report?from={yesterday}&to={yesterday}&status=Pagada", token=user)[1]
+    assert past["totalRows"] == 1 and past["total"]["knownAmount"] == 600
+
+    collected = request(pay_path, token=user)[1]
+    assert collected["totalRows"] == 1 and collected["total"]["knownAmount"] == 600 and collected["undatedCount"] == 1
+    assert collected["rows"][0]["invoiceId"] == earlier_paid["id"]
+    assert request(pay_path + f"&customerId={other}", token=user)[1]["totalRows"] == 0
+    assert sql("billing_db", f"SELECT COUNT(*) FROM billing_payment_receipt_outbox WHERE invoice_id={int(earlier_paid['id'])};") == "1"
+    payment_time = sql("billing_db", f"SELECT confirmed_at FROM billing_payment_receipt_outbox WHERE invoice_id={int(earlier_paid['id'])};")
+    request(payment, "PUT", {"paymentStatus":"Pendiente"}, admin)
+    assert request(pay_path, token=user)[1]["totalRows"] == 0
+    request(payment, "PUT", {"paymentStatus":"Pagada"}, admin)
+    assert sql("billing_db", f"SELECT confirmed_at FROM billing_payment_receipt_outbox WHERE invoice_id={int(earlier_paid['id'])};") == payment_time
+    assert request(pay_path, token=user)[1]["total"]["knownAmount"] == 600
+
+    # Rows with incomplete financial data cannot be presented as complete totals.
+    sql("billing_db", f"UPDATE billing_invoices SET total=NULL WHERE id={int(unknown_due['id'])};")
+    partial = request(issued_path, token=user)[1]
+    assert partial["totalRows"] == 4 and partial["total"]["knownAmount"] == 630
+    assert partial["total"]["invalidAmountCount"] == 1
+    assert next(r for r in partial["rows"] if r["invoiceId"] == unknown_due["id"])["amount"] is None
+    sql("billing_db", f"UPDATE billing_invoices SET total=400 WHERE id={int(unknown_due['id'])};")
+    print("QA_HU17_DOCUMENTS PASS distinct issue/payment dates, Chile midnight, overdue/today/invalid due, customer and role filters, undated legacy, no double payment, partial amount identified")
+
 
 
 

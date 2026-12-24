@@ -6,6 +6,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Column;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "billing_invoices")
@@ -28,6 +29,9 @@ public class InvoiceEntity {
     private String paymentStatus;
     private String dueDate;
 
+    @Column(name = "issued_at", updatable = false)
+    private LocalDateTime issuedAt;
+
     public InvoiceEntity() {
     }
 
@@ -39,6 +43,11 @@ public class InvoiceEntity {
         this.total = total;
         this.paymentStatus = paymentStatus;
         this.dueDate = dueDate;
+    }
+
+    public LocalDateTime getIssuedAt() { return issuedAt; }
+    public void recordIssuance(LocalDateTime utc) {
+        if (issuedAt == null) issuedAt = java.util.Objects.requireNonNull(utc);
     }
 
     public Long getId() { return id; }
