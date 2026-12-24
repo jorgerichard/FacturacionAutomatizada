@@ -7,12 +7,16 @@ on:
     paths:
       - 'services/dte-service/**'
       - '.github/workflows/dte-fixture-lab.yml'
+      - 'scripts/audit_appdte_contract.py'
+      - 'scripts/test_audit_appdte_contract.py'
   pull_request:
     branches:
       - feature/dte-adapter-lab
     paths:
       - 'services/dte-service/**'
       - '.github/workflows/dte-fixture-lab.yml'
+      - 'scripts/audit_appdte_contract.py'
+      - 'scripts/test_audit_appdte_contract.py'
 
 permissions:
   contents: read
@@ -29,6 +33,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test the read-only AppDTE contract auditor without a server
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_audit_appdte_contract.py'
+          echo 'DTE_CONTRACT_AUDIT PASS synthetic OpenAPI inventory, bounded read, fixed GET and redirect denial'
       - name: Compile and test the standalone fixture service
         run: mvn --batch-mode --no-transfer-progress -f services/dte-service/pom.xml verify
       - name: Verify the packaged lab over loopback only
