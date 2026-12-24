@@ -44,7 +44,7 @@ def until_ready(action, seconds=150):
 def sql(database, statement):
     env = {**os.environ, "MYSQL_PWD": os.environ["MYSQL_ROOT_PASSWORD"]}
     return subprocess.run(["docker", "compose", "exec", "-T", "-e", "MYSQL_PWD",
-         "mysql", "mysql", "-h", "127.0.0.1", "-uroot", "-N", "-B", database],
+         "mysql", "mysql", "--default-character-set=utf8mb4", "-h", "127.0.0.1", "-uroot", "-N", "-B", database],
         input=statement, env=env, text=True, capture_output=True, check=True, timeout=20).stdout.strip()
 
 def main():
@@ -168,8 +168,11 @@ def main():
     linked = next(x for x in request("/quotations", token=admin)[1] if x["id"] == quote["id"])
     assert linked["saleId"] == sale["id"] and linked["convertible"] is False
     assert request(route, "POST", None, admin)[1]["id"] == sale["id"]
-    sql("businessflow", "INSERT INTO quotation_entity(customer_name,product_name,quantity,total) VALUES ('Histórica QA','Texto QA',3,300000);")
-    legacy = next(x for x in request("/quotations", token=admin)[1] if x["customerName"] == "Histórica QA")
+    legacy_id = int(sql("businessflow", "INSERT INTO quotation_entity(customer_name,product_name,quantity,total) VALUES ('Histórica QA','Texto QA',3,300000); SELECT LAST_INSERT_ID();"))
+    legacy_rows = [x for x in request("/quotations", token=admin)[1] if int(x["id"]) == legacy_id]
+    assert len(legacy_rows) == 1, "Historical quotation missing from API"
+    legacy = legacy_rows[0]
+    assert legacy["customerName"] == "Histórica QA", "Historical text encoding changed"
     assert legacy["total"] == 300000 and legacy["convertible"] is False
     request(f"/quotations/{legacy['id']}/convert", "POST", None, admin, (409,))
     sql("businessflow", "INSERT INTO product_entity(name,sku,price) VALUES ('QA C','M4-C',200);")
