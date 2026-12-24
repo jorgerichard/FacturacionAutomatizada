@@ -82,7 +82,12 @@ def main():
     request(f"/customers/{second['id']}", "PUT", {**customer, "rut": "4-3", "name": "Cliente QA editado"}, admin)
     assert sql("customer_db", "SELECT COUNT(*) FROM customers;") == "2"
     assert sql("customer_db", "SELECT COUNT(*) FROM customers WHERE rut='12345678-5';") == "1"
-    print("QA_M3_CUSTOMERS PASS validation canonical duplicate concurrent write and permissions")
+    # Preserve historical dotted records and reject equivalent new writes without rewriting history.
+    sql("customer_db", "INSERT INTO customers(name,rut,email) VALUES ('Cliente histórico QA','11.111.111-1','legacy@example.test');")
+    request("/customers", "POST", {**customer, "rut": "11111111-1"}, admin, (409,))
+    assert sql("customer_db", "SELECT COUNT(*) FROM customers WHERE rut='11.111.111-1';") == "1"
+    assert sql("customer_db", "SELECT COUNT(*) FROM customers WHERE rut='11111111-1';") == "0"
+    print("QA_M3_CUSTOMERS PASS validation canonical duplicate concurrent write, legacy format and permissions")
 
     # Product-create is not exposed; seed two isolated rows in the actual owning schema.
     sql("businessflow", "INSERT INTO product_entity(name,sku,price) VALUES ('QA A','M3-A',100), ('QA B','M3-B',200);")

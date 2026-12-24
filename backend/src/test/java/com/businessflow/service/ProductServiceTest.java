@@ -30,13 +30,13 @@ class ProductServiceTest {
     void updateProductPersistsChanges() {
         ProductEntity entity = new ProductEntity("Viejo", "SKU-01", 100.0);
         when(productRepository.findById(1L)).thenReturn(Optional.of(entity));
-        when(productRepository.save(any(ProductEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(productRepository.saveAndFlush(any(ProductEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         ProductResponse response = productService.updateProduct(1L, new ProductUpdateRequest("Nuevo", "SKU-02", 200.0));
 
         assertEquals("Nuevo", response.name());
         assertEquals("SKU-02", response.sku());
         assertEquals(200.0, response.price());
-        verify(productRepository).save(any(ProductEntity.class));
+        verify(productRepository).saveAndFlush(any(ProductEntity.class));
     }
 }

@@ -37,15 +37,28 @@ function prepareNavigationData() {
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
     input: "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA navegación', 'BF-QA-NAV-PROD', 1234.56);\n"
-      + "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA sin stock exacto', 'BF-QA-MISSING', 100), ('Producto QA ambiguo', 'BF-QA-DUP', 100), ('Producto QA reposición', 'BF-QA-CANCEL-IDENTITY', 200);\n"
-      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200), ('Stock ventas QA', 'BF-QA-NAV-PROD', 20, 1234.56), ('Variante de caso QA', 'bf-qa-missing', 6, 100), ('Duplicado QA A', 'BF-QA-DUP', 5, 100), ('Duplicado QA B', 'BF-QA-DUP', 6, 100), ('Stock QA reposición', 'BF-QA-CANCEL-IDENTITY', 8, 200);\n"
+      + "INSERT INTO product_entity (name, sku, price) VALUES ('Producto QA sin stock exacto', 'BF-QA-MISSING', 100), ('Producto QA SKU único', 'BF-QA-DUP', 100), ('Producto QA reposición', 'BF-QA-CANCEL-IDENTITY', 200);\n"
+      + "INSERT INTO inventory_item_entity (name, sku, stock, price) VALUES ('Inventario QA navegación', 'BF-QA-NAV-STOCK', 7, 1200), ('Stock ventas QA', 'BF-QA-NAV-PROD', 20, 1234.56), ('Variante de caso QA', 'bf-qa-missing', 6, 100), ('Stock único QA', 'BF-QA-DUP', 5, 100), ('Stock QA reposición', 'BF-QA-CANCEL-IDENTITY', 8, 200);\n"
       + "INSERT INTO sales_order_entity (customer_name, product_id, product_name, product_sku, quantity, unit_price, total, status) SELECT 'Orden histórica QA', id, name, sku, 5, price, price * 5, 'Confirmada' FROM product_entity WHERE sku = 'BF-QA-NAV-PROD';\n"
       + "INSERT INTO sales_order_entity (customer_name, product_id, product_name, product_sku, quantity, unit_price, total, status, inventory_applied) SELECT 'Confirmada anterior QA', id, name, sku, 1, price, price, 'Confirmada', TRUE FROM product_entity WHERE sku = 'BF-QA-NAV-PROD';\n",
     encoding: 'utf8',
     timeout: 15_000,
   });
   assert.ifError(fixture.error);
-  assert.equal(fixture.status, 0, 'Could not seed product and inventory in isolated MySQL');
+  assert.equal(fixture.status, 0, 'Could not seed product and inventory in isolated MySQL: ' + fixture.stderr);
+  // New MySQL migration forbids the deliberately ambiguous fixture used before M3.
+  // The legacy ambiguous-row guard remains covered by InventoryMovementIntegrationTest.
+  const duplicate = spawnSync('docker', ['compose', 'exec', '-T', '-e', 'MYSQL_PWD', 'mysql',
+    'mysql', '-h', '127.0.0.1', '-uroot', 'businessflow'], {
+    cwd: new URL('../../', import.meta.url),
+    env: { ...process.env, MYSQL_PWD: process.env.MYSQL_ROOT_PASSWORD },
+    input: "INSERT INTO inventory_item_entity(name,sku,stock,price) VALUES ('Duplicate rejected QA','BF-QA-DUP',6,100);",
+    encoding: 'utf8', timeout: 15_000,
+  });
+  assert.ifError(duplicate.error);
+  assert.notEqual(duplicate.status, 0, 'Duplicate stock row must be rejected by MySQL');
+  assert.match(duplicate.stderr, /ERROR 1062.*uk_inventory_item_sku/);
+  console.log('QA_M3_DB_UNIQUE PASS duplicate stock SQL blocked by the unique key');
 }
 
 
@@ -410,7 +423,6 @@ async function verifySalesStockDeduction(browser, token, attempt, operatorToken,
     const concurrent = await create('Confirmación concurrente QA', 4);
     const excessive = await create('Stock insuficiente QA', 25);
     const missing = await create('SKU inexistente QA', 1, catalogue.find(item => item.sku === 'BF-QA-MISSING').id);
-    const duplicate = await create('SKU duplicado QA', 1, catalogue.find(item => item.sku === 'BF-QA-DUP').id);
     const rejectedStockBefore = (await api('/inventory', { token }))
       .filter(item => item.sku === 'bf-qa-missing' || item.sku === 'BF-QA-DUP')
       .map(item => [item.id, item.stock]).sort();
@@ -419,8 +431,7 @@ async function verifySalesStockDeduction(browser, token, attempt, operatorToken,
     assert.equal((await confirm(draft.id, operatorToken)).status, 403);
     assert.equal((await confirm(excessive.id)).status, 409);
     assert.equal((await confirm(missing.id)).status, 404);
-    assert.equal((await confirm(duplicate.id)).status, 409);
-    for (const item of [excessive, missing, duplicate]) {
+    for (const item of [excessive, missing]) {
       const rejected = await orderById(item.id);
       assert.deepEqual([rejected.status, rejected.inventoryApplied], ['Borrador', false]);
     }
@@ -481,7 +492,7 @@ async function verifySalesStockDeduction(browser, token, attempt, operatorToken,
     assert.deepEqual(await Promise.all(['/invoices', '/receipts'].map(async endpoint =>
       (await api(endpoint, { token })).map(item => String(item.id)).sort())), baselineDocuments);
     assert.equal((await captured()).length, baselineMessages);
-    console.log('QA_SALES_STOCK PASS draft=20 ui_confirmation=18 concurrent_confirmation=14 retry=14 unchanged_after_reload=true insufficient=409 missing=404 ambiguous=409 historical_unchanged=true no_document_or_email_side_effect=true');
+    console.log('QA_SALES_STOCK PASS draft=20 ui_confirmation=18 concurrent_confirmation=14 retry=14 unchanged_after_reload=true insufficient=409 missing=404 duplicate_sku_sql=1062 historical_unchanged=true no_document_or_email_side_effect=true');
   }, true);
 }
 

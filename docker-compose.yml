@@ -29,6 +29,14 @@ services:
       - /bin/sh
       - -c
       - |
+        # mysqladmin ping can succeed before TCP or authentication is ready.
+        for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+          if mysql --protocol=TCP --connect-timeout=3 -h mysql -uroot -e "SELECT 1" >/dev/null 2>&1; then
+            break
+          fi
+          sleep 2
+        done
+        mysql --protocol=TCP --connect-timeout=3 -h mysql -uroot -e "SELECT 1" >/dev/null || exit 1
         mysql -h mysql -uroot -e "CREATE DATABASE IF NOT EXISTS customer_db; CREATE DATABASE IF NOT EXISTS billing_db; CREATE DATABASE IF NOT EXISTS auth_db; CREATE DATABASE IF NOT EXISTS receipt_db; GRANT ALL PRIVILEGES ON customer_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON billing_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON auth_db.* TO '${DB_USERNAME:-businessflow}'@'%'; GRANT ALL PRIVILEGES ON receipt_db.* TO '${DB_USERNAME:-businessflow}'@'%'; FLUSH PRIVILEGES;"
     restart: "no"
 
