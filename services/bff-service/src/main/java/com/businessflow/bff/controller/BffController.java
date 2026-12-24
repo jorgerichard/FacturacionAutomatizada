@@ -310,6 +310,17 @@ public class BffController {
                 .exchangeToMono(response -> response.toEntity(Object.class));
     }
 
+    @PostMapping("/quotations/{id}/convert")
+    public Mono<ResponseEntity<Object>> convertQuotation(@PathVariable Long id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        return webClient.post()
+                .uri("http://gateway-service:8080/api/quotations/{id}/convert", id)
+                .headers(httpHeaders -> httpHeaders.addAll(headers))
+                .exchangeToMono(response -> response.toEntity(Object.class));
+    }
+
     @GetMapping("/invoices")
     public Mono<ResponseEntity<Object>> invoices(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();

@@ -10,6 +10,7 @@ const navItems = [
   { key: 'customers', label: 'Clientes', icon: '👥' },
   { key: 'products', label: 'Productos', icon: '🛒' },
   { key: 'inventory', label: 'Inventario', icon: '📦' },
+  { key: 'quotations', label: 'Cotizaciones', icon: '📝' },
   { key: 'sales', label: 'Ventas', icon: '💰' },
   { key: 'invoices', label: 'Facturas', icon: '🧾' },
   { key: 'collections', label: 'Cobranzas', icon: '💳' },
@@ -36,7 +37,11 @@ function App() {
   const [downloadingPdf, setDownloadingPdf] = useState('');
   const [documentMailAvailable, setDocumentMailAvailable] = useState(false);
   const [customerForm, setCustomerForm] = useState({ name: '', rut: '', email: '' });
-  const [quotationForm, setQuotationForm] = useState({ customerName: '', productName: '', quantity: '1' });
+  const [quotationForm, setQuotationForm] = useState({ customerName: '', productId: '', quantity: '1' });
+  const [savingQuotation, setSavingQuotation] = useState(false);
+  const [convertingQuotation, setConvertingQuotation] = useState(null);
+  const quotationRequestInFlight = useRef(false);
+  const quotationsRevision = useRef(0);
   const [feedback, setFeedback] = useState('');
   const [invoiceForm, setInvoiceForm] = useState({ customerId: '', total: '0' });
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
@@ -275,10 +280,11 @@ function App() {
         setProducts(data);
       }
 
+      const quoteRevision = quotationsRevision.current;
       const quotationsResponse = await fetchWithAuth('/api/quotations');
       if (quotationsResponse?.ok) {
         const data = await quotationsResponse.json();
-        setQuotations(data);
+        if (quoteRevision === quotationsRevision.current) setQuotations(data);
       }
 
       const invoiceSnapshot = invoiceRevision.current;
@@ -447,7 +453,9 @@ function App() {
     setActiveView('overview');
     setCustomers([]);
     setProducts([]);
+    quotationsRevision.current += 1;
     setQuotations([]);
+    setQuotationForm({ customerName: '', productId: '', quantity: '1' });
     invoiceRevision.current += 1;
     setInvoices([]);
     setInvoiceSaleId(null);
@@ -495,28 +503,64 @@ function App() {
 
   const handleCreateQuotation = async (event) => {
     event.preventDefault();
-
+    if (!isAdmin || quotationRequestInFlight.current) return;
+    quotationRequestInFlight.current = true;
+    setSavingQuotation(true);
+    setStatusError('');
+    setFeedback('');
     try {
       const response = await fetchWithAuth('/api/quotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...quotationForm,
-          quantity: Number(quotationForm.quantity),
-        }),
+        body: JSON.stringify({ ...quotationForm, productId: Number(quotationForm.productId),
+          quantity: Number(quotationForm.quantity) }),
       });
-
-      if (response?.ok) {
-        const created = await response.json();
-        setQuotations((current) => [created, ...current]);
-        setQuotationForm({ customerName: '', productName: '', quantity: '1' });
-        setFeedback(`Cotización creada: ${created.customerName}`);
-        setActiveView('quotations');
-      } else if (response) {
-        setStatusError('No fue posible crear la cotización. Verifica tus permisos.');
+      if (!response?.ok) {
+        const details = await response?.json().catch(() => null);
+        setStatusError(details?.message || 'No se pudo crear la cotización.');
+        return;
       }
+      const created = await response.json();
+      quotationsRevision.current += 1;
+      setQuotations((current) => [created, ...current.filter(item => item.id !== created.id)]);
+      setQuotationForm({ customerName: '', productId: '', quantity: '1' });
+      setFeedback('Cotización registrada con precio de catálogo.');
     } catch (error) {
       handleApiError(error);
+    } finally {
+      quotationRequestInFlight.current = false;
+      setSavingQuotation(false);
+    }
+  };
+
+  const handleConvertQuotation = async (quotation) => {
+    if (!isAdmin || quotationRequestInFlight.current || !quotation.convertible) return;
+    quotationRequestInFlight.current = true;
+    setConvertingQuotation(quotation.id);
+    setStatusError('');
+    setFeedback('');
+    try {
+      const response = await fetchWithAuth('/api/quotations/' + quotation.id + '/convert', { method: 'POST' });
+      if (!response?.ok) {
+        const details = await response?.json().catch(() => null);
+        setStatusError(details?.message || 'No se pudo convertir. Revisa el listado antes de reintentar.');
+        return;
+      }
+      const order = await response.json();
+      quotationsRevision.current += 1;
+      ordersRevision.current += 1;
+      setQuotations(current => current.map(item => item.id === quotation.id
+        ? { ...item, saleId: order.id, convertible: false } : item));
+      setOrders(current => [order, ...current.filter(existing => existing.id !== order.id)]);
+      setSalesSearch('');
+      setSalesStatusFilter('Todos');
+      setActiveView('sales');
+      setFeedback('Cotización vinculada a orden #' + order.id + '. Sin descuento de stock hasta confirmar.');
+    } catch (error) {
+      handleApiError(error);
+    } finally {
+      quotationRequestInFlight.current = false;
+      setConvertingQuotation(null);
     }
   };
 
@@ -1269,17 +1313,20 @@ function App() {
                     <h2 style={{ margin: 0, color: '#f8fafc' }}>Crear cotización</h2>
                     {!isAdmin && <span style={{ color: '#7c3aed', fontWeight: 700 }}>Solo administradores</span>}
                   </div>
-                  <input disabled={!isAdmin} value={quotationForm.customerName} onChange={(event) => setQuotationForm({ ...quotationForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} value={quotationForm.productName} onChange={(event) => setQuotationForm({ ...quotationForm, productName: event.target.value })} placeholder="Producto" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} type="number" min="1" value={quotationForm.quantity} onChange={(event) => setQuotationForm({ ...quotationForm, quantity: event.target.value })} placeholder="Cantidad" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <button disabled={!isAdmin} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin ? 'pointer' : 'not-allowed' }}>Guardar cotización</button>
+                  <input required maxLength={255} disabled={!isAdmin || savingQuotation} value={quotationForm.customerName} onChange={(event) => setQuotationForm({ ...quotationForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
+                  <select required aria-label="Producto de la cotización" disabled={!isAdmin || savingQuotation} value={quotationForm.productId} onChange={(event) => setQuotationForm({ ...quotationForm, productId: event.target.value })} style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }}>
+                    <option value="">Selecciona un producto</option>
+                    {products.map(product => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}
+                  </select>
+                  <input required disabled={!isAdmin || savingQuotation} type="number" min="1" step="1" max="2147483647" value={quotationForm.quantity} onChange={(event) => setQuotationForm({ ...quotationForm, quantity: event.target.value })} placeholder="Cantidad" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
+                  <button disabled={!isAdmin || savingQuotation || convertingQuotation !== null} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin ? 'pointer' : 'not-allowed' }}>Guardar cotización</button>
                 </form>
 
                 <section style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '16px', overflow: 'hidden', background: '#111827', boxShadow: '0 18px 45px rgba(15, 23, 42, 0.16)' }}>
                   <div style={{ background: '#111827', padding: '1rem 1.2rem', borderBottom: '1px solid rgba(148, 163, 184, 0.16)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <h2 style={{ margin: 0, color: '#f8fafc' }}>Cotizaciones</h2>
-                      <p style={{ margin: '0.2rem 0 0', color: '#94a3b8' }}>Seguimiento de ofertas y montos estimados</p>
+                      <p style={{ margin: '0.2rem 0 0', color: '#94a3b8' }}>Precio de catálogo guardado. Convertir crea un borrador de venta sin descontar stock.</p>
                     </div>
                     <span style={{ padding: '0.4rem 0.7rem', borderRadius: '999px', background: '#172b4d', color: '#a5b4fc', fontWeight: 700 }}>{quotations.length} cotizaciones</span>
                   </div>
@@ -1292,6 +1339,7 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Producto</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Cantidad</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#334155', fontSize: '0.85rem' }}>Total</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1' }}>Conversión</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1301,7 +1349,14 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.customerName}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.productName}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.quantity}</td>
-                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${quotation.total.toLocaleString('es-CL')}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.total == null ? "Sin total" : "$" + quotation.total.toLocaleString("es-CL", { maximumFractionDigits: 4 })}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#cbd5e1' }}>
+                              {quotation.saleId != null ? 'Orden #' + quotation.saleId
+                                : quotation.convertible ? (isAdmin ? <button type="button" disabled={savingQuotation || convertingQuotation !== null} onClick={() => handleConvertQuotation(quotation)}>
+                                    {convertingQuotation === quotation.id ? 'Convirtiendo…' : 'Convertir a venta (borrador)'}
+                                  </button> : 'Pendiente de conversión')
+                                : 'Histórica sin trazabilidad'}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1400,6 +1455,7 @@ function App() {
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Confirmación</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Factura interna</th>
                           <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1', fontSize: '0.85rem' }}>Anulación</th>
+                          <th style={{ textAlign: 'left', padding: '0.85rem 1rem', color: '#cbd5e1' }}>Cotización origen</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1475,6 +1531,7 @@ function App() {
                                       </button>
                                   : linkedInvoice || order.invoiceReserved ? 'No disponible: facturada o reservada' : null}
                             </td>
+                          <td style={{ padding: '0.85rem 1rem', color: '#cbd5e1' }}>{order.quotationId == null ? 'Directa' : 'Cotización #' + order.quotationId}</td>
                           </tr>
                           );
                         })}

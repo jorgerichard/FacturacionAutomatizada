@@ -194,6 +194,35 @@ async function runNavigationSmoke(page, nav, token) {
   await page.getByRole('combobox').selectOption('Entregada');
   await rowWith(page, f.salesCustomer).waitFor({ state: 'hidden' });
   console.log('QA_NAV PASS Ventas: draft order via backend and status filter');
+
+  await open('Cotizaciones');
+  await page.getByRole('heading', { name: 'Crear cotización', exact: true }).waitFor();
+  const quoteCustomer = 'Cotización navegación QA';
+  const quoteForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Crear cotización' }) });
+  await quoteForm.getByPlaceholder('Cliente', { exact: true }).fill(quoteCustomer);
+  await quoteForm.getByRole('combobox', { name: 'Producto de la cotización' }).selectOption(String(catalogueItem.id));
+  await quoteForm.getByPlaceholder('Cantidad', { exact: true }).fill('2');
+  const [quoteResponse] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/quotations') && r.request().method() === 'POST'),
+    quoteForm.getByRole('button', { name: 'Guardar cotización', exact: true }).click(),
+  ]);
+  assert.equal(quoteResponse.status(), 201);
+  const quote = await quoteResponse.json();
+  assert.equal(quote.total, f.productPrice * 2);
+  const beforeStock = (await api('/inventory', { token })).find(x => x.sku === f.sku).stock;
+  const [converted] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/quotations/' + quote.id + '/convert') && r.request().method() === 'POST'),
+    rowWith(page, quoteCustomer).getByRole('button', { name: 'Convertir a venta (borrador)', exact: true }).click(),
+  ]);
+  assert.equal(converted.status(), 200);
+  const sale = await converted.json();
+  assert.equal(sale.quotationId, quote.id);
+  await rowWith(page, quoteCustomer).getByRole('cell', { name: 'Borrador', exact: true }).waitFor();
+  await rowWith(page, quoteCustomer).getByRole('cell', { name: 'Cotización #' + quote.id, exact: true }).waitFor();
+  assert.equal((await api('/inventory', { token })).find(x => x.sku === f.sku).stock, beforeStock);
+  await open('Cotizaciones');
+  await rowWith(page, quoteCustomer).getByRole('cell', { name: 'Orden #' + sale.id, exact: true }).waitFor();
+  console.log('QA_M4_UI PASS quotation creation, real amount, traceable draft conversion and zero stock side effects');
 }
 
 async function assertOverdueFilter(page, invoice) {

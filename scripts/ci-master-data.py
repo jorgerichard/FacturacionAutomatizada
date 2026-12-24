@@ -136,5 +136,50 @@ def main():
     print("QA_M3_RELATIONS PASS linked SKU cannot change, stale draft cannot debit stock")
     print("QA_M3 PASS synthetic MySQL BFF/Gateway; approval remains pending")
 
+    # M4: quotation amount is owned by the catalogue and stable on conversion.
+    quote_body = {"customerName": "Cliente QA cotización", "productId": a["id"], "quantity": 2, "total": 1}
+    request("/quotations", token=user)
+    request("/quotations", expected=(401,))
+    request("/quotations", "POST", quote_body, user, (403,))
+    request("/quotations", "POST", {**quote_body, "quantity": 1.5}, admin, (400,))
+    request("/quotations", "POST", {**quote_body, "productId": 99999999}, admin, (404,))
+    request("/quotations", "POST", {"customerName": "Histórica", "productName": "Texto", "quantity": 2}, admin, (400,))
+    quote = request("/quotations", "POST", quote_body, admin, (201,))[1]
+    assert quote["unitPrice"] == 125 and quote["total"] == 250 and quote["convertible"] is True
+    assert sql("businessflow", f"SELECT COUNT(*) FROM quotation_entity WHERE id={int(quote['id'])} AND unit_price=125 AND quoted_total=250 AND product_id={int(a['id'])};") == "1"
+    # Changing current catalog price must not change the already quoted offer.
+    request(f"/products/{a['id']}", "PUT", {**update, "price": 130}, admin)
+    route = f"/quotations/{quote['id']}/convert"
+    request(route, "POST", None, user, (403,))
+    request(route, "POST", None, None, (401,))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        converted = list(pool.map(lambda _: request(route, "POST", None, admin)[1], range(4)))
+    sale = converted[0]
+    assert all(x["id"] == sale["id"] and x["total"] == 250 for x in converted)
+    assert sale["quotationId"] == quote["id"] and sale["status"] == "Borrador"
+    assert sale["unitPrice"] == 125 and sale["inventoryApplied"] is False
+    assert sql("businessflow", f"SELECT COUNT(*) FROM sales_order_entity WHERE quotation_id={int(quote['id'])};") == "1"
+    assert sql("businessflow", "SELECT stock FROM inventory_item_entity WHERE sku='M3-A';") == "4"
+    assert sql("billing_db", "SELECT COUNT(*) FROM billing_invoices;") == "0"
+    assert sql("receipt_db", "SELECT COUNT(*) FROM receipt_entity;") == "0"
+    request(f"/sales-orders/{sale['id']}/confirm", "POST", None, admin)
+    request(f"/sales-orders/{sale['id']}/confirm", "POST", None, admin)
+    assert sql("businessflow", "SELECT stock FROM inventory_item_entity WHERE sku='M3-A';") == "2"
+    linked = next(x for x in request("/quotations", token=admin)[1] if x["id"] == quote["id"])
+    assert linked["saleId"] == sale["id"] and linked["convertible"] is False
+    assert request(route, "POST", None, admin)[1]["id"] == sale["id"]
+    sql("businessflow", "INSERT INTO quotation_entity(customer_name,product_name,quantity,total) VALUES ('Histórica QA','Texto QA',3,300000);")
+    legacy = next(x for x in request("/quotations", token=admin)[1] if x["customerName"] == "Histórica QA")
+    assert legacy["total"] == 300000 and legacy["convertible"] is False
+    request(f"/quotations/{legacy['id']}/convert", "POST", None, admin, (409,))
+    sql("businessflow", "INSERT INTO product_entity(name,sku,price) VALUES ('QA C','M4-C',200);")
+    product_c = next(x for x in request("/products", token=admin)[1] if x["sku"] == "M4-C")
+    stale = request("/quotations", "POST", {**quote_body, "productId": product_c["id"]}, admin, (201,))[1]
+    request(f"/products/{product_c['id']}", "PUT", {"name":"QA C","sku":"M4-C-NEW","price":200}, admin)
+    request(f"/quotations/{stale['id']}/convert", "POST", None, admin, (409,))
+    assert sql("businessflow", f"SELECT COUNT(*) FROM sales_order_entity WHERE quotation_id={int(stale['id'])};") == "0"
+    print("QA_M4_QUOTATION PASS authoritative price snapshot, four concurrent conversions, one sale, stock only on confirmation, legacy preserved, roles")
+
+
 if __name__ == "__main__":
     main()

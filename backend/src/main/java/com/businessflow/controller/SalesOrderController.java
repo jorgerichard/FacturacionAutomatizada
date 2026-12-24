@@ -201,14 +201,14 @@ public class SalesOrderController {
 
     public record Create(String customerName, BigDecimal productId, BigDecimal quantity, String status) { }
     public record Order(Long id, String customer, Long productId, String product, String sku,
-                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied, boolean cancellationEligible, boolean invoiceReserved) {
+                        int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied, boolean cancellationEligible, boolean invoiceReserved, Long quotationId) {
         static Order from(SalesOrderEntity e) {
             return new Order(e.getId(), e.getCustomerName(), e.getProductId(), e.getProductName(),
                     e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus(), e.isInventoryApplied(),
                     e.getInvoiceReservedCustomerId() == null && (("Borrador".equals(e.getStatus()) && !e.isInventoryApplied())
                             || ("Confirmada".equals(e.getStatus()) && e.isCancellationGuardEnabled()
                             && e.isInventoryApplied() && e.getStockItemId() != null)),
-                    e.getInvoiceReservedCustomerId() != null);
+                    e.getInvoiceReservedCustomerId() != null, e.getQuotationId());
         }
     }
 }

@@ -11,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.math.BigDecimal;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -31,7 +32,7 @@ class QuotationControllerTest {
 
     @Test
     void shouldReturnQuotations() throws Exception {
-        given(quotationService.listQuotations()).willReturn(List.of(new QuotationResponse(1L, "Acme SpA", "Monitor 24", 2, 379980.0)));
+        given(quotationService.listQuotations()).willReturn(List.of(new QuotationResponse(1L, "Acme SpA", "Monitor 24", 2, new BigDecimal("379980.0000"), 1L, "MON-24", new BigDecimal("189990.0000"), null, true)));
 
         mockMvc.perform(get("/api/quotations"))
                 .andExpect(status().isOk())
@@ -40,11 +41,11 @@ class QuotationControllerTest {
 
     @Test
     void shouldCreateQuotation() throws Exception {
-        given(quotationService.createQuotation(any(QuotationCreateRequest.class))).willReturn(new QuotationResponse(2L, "Acme SpA", "Notebook", 3, 300000.0));
+        given(quotationService.createQuotation(any(QuotationCreateRequest.class))).willReturn(new QuotationResponse(2L, "Acme SpA", "Notebook", 3, new BigDecimal("300000.0000"), 2L, "NOTE", new BigDecimal("100000.0000"), null, true));
 
         mockMvc.perform(post("/api/quotations")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"customerName\":\"Acme SpA\",\"productName\":\"Notebook\",\"quantity\":3}"))
+                        .content("{\"customerName\":\"Acme SpA\",\"productId\":2,\"quantity\":3}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.customerName").value("Acme SpA"));
     }

@@ -1,6 +1,8 @@
 package com.businessflow.entity;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.Column;
+import java.math.BigDecimal;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -16,6 +18,12 @@ public class QuotationEntity {
     private String productName;
     private Integer quantity;
     private Double total;
+    private Long productId;
+    private String productSku;
+    @Column(precision = 19, scale = 4)
+    private BigDecimal unitPrice;
+    @Column(precision = 19, scale = 4)
+    private BigDecimal quotedTotal;
 
     public QuotationEntity() {
     }
@@ -26,6 +34,20 @@ public class QuotationEntity {
         this.quantity = quantity;
         this.total = total;
     }
+
+    public QuotationEntity(String customerName, Long productId, String productName, String productSku,
+                           Integer quantity, BigDecimal unitPrice, BigDecimal quotedTotal) {
+        this(customerName, productName, quantity, quotedTotal.doubleValue());
+        this.productId = productId;
+        this.productSku = productSku;
+        this.unitPrice = unitPrice;
+        this.quotedTotal = quotedTotal;
+    }
+
+    public Long getProductId() { return productId; }
+    public String getProductSku() { return productSku; }
+    public BigDecimal getUnitPrice() { return unitPrice; }
+    public BigDecimal getQuotedTotal() { return quotedTotal; }
 
     public Long getId() {
         return id;
