@@ -10,12 +10,16 @@ Requiere Java 17 y Maven. Desde la raíz del repositorio:
 
 ```shell
 mvn -f services/dte-service/pom.xml verify
-BUSINESSFLOW_DTE_PROVIDER=fixture java -jar services/dte-service/target/dte-service-0.0.1-SNAPSHOT.jar
+BUSINESSFLOW_DTE_PROVIDER=fixture BUSINESSFLOW_DTE_STORE=/tmp/businessflow-dte-fixture java -jar services/dte-service/target/dte-service-0.0.1-SNAPSHOT.jar
 ```
 
-En PowerShell, establece `$env:BUSINESSFLOW_DTE_PROVIDER = 'fixture'` antes del comando
-`java -jar`. Sin la activación explícita, o con un proveedor distinto de `fixture`, el
-arranque se rechaza. No abrir el puerto de escucha a otras máquinas.
+En PowerShell:
+```powershell
+$env:BUSINESSFLOW_DTE_PROVIDER = 'fixture'
+$env:BUSINESSFLOW_DTE_STORE = Join-Path $env:TEMP 'businessflow-dte-fixture'
+java -jar services/dte-service/target/dte-service-0.0.1-SNAPSHOT.jar
+```
+Sin activación explícita, un proveedor distinto de `fixture`, una dirección que no sea loopback o una ruta de almacén ausente, el arranque se rechaza. Usa una ruta absoluta local con el directorio padre existente, no una URL JDBC. No abrir el puerto a otras máquinas.
 
 - `GET http://127.0.0.1:8098/api/health` verifica que el laboratorio arrancó.
 - `POST http://127.0.0.1:8098/internal/dte/mock/submissions` acepta el JSON de ejemplo:
@@ -27,9 +31,7 @@ mayúsculas ASCII o números. Se rechazan los campos adicionales, las referencia
 sintéticas y la omisión de la autorización literal `fixtureOnly: true`.
 
 La respuesta identifica la simulación como `SIMULADO` y `officialDocument: false`.
-Repetir la referencia devuelve el mismo resultado sin crear otro registro. El registro
-de consultas vive en memoria, limitado a 500 referencias por ejecución; al reiniciar
-debe enviarse la simulación de nuevo, y su identificador sigue siendo el mismo.
+Repetir la referencia devuelve el mismo resultado sin crear otro registro. El ledger H2 local (`.mv.db`), exclusivamente de referencias sintéticas, conserva hasta 500 referencias por almacén. Al reiniciar Java con la misma ruta, consulta GET antes de volver a enviar un POST: debe devolver la simulación persistida. Si la capacidad se agota, una referencia nueva recibe 503; las consultas y repeticiones de referencias ya registradas siguen funcionando. Usar `memory` solamente para pruebas unitarias desechables; no representa recuperación persistente. No subir el archivo H2 al repositorio. Si desaparece el ledger durante la ejecución, health, consultas y nuevos registros fallan con 503 en vez de recrearlo silenciosamente.
 
 ## Alcance
 

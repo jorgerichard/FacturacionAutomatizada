@@ -1,6 +1,6 @@
 # BusinessFlow: plan de certificación SII para factura electrónica
 
-**Estado:** preparación, no habilitado para envío. AppDTE Community 1.0.0 está levantado en el PC de laboratorio y su Swagger responde. El `dte-service` de BusinessFlow solo simula con `officialDocument: false` y no tiene un proveedor real. Las facturas internas actuales no sirven como DTE ni como evidencia de certificación.
+**Estado:** preparación, no habilitado para envío. AppDTE Community 1.0.0 está levantado en el PC de laboratorio y su Swagger responde. El `dte-service` de BusinessFlow solo simula con `officialDocument: false` y no tiene un proveedor real. Las facturas internas actuales no sirven como DTE ni como evidencia de certificación. El laboratorio ahora incorpora un registro H2 local exclusivamente sintético; la consulta tras reinicio no necesita una nueva emisión simulada. No es un registro tributario ni una base de datos operativa.
 
 ## Alcance
 

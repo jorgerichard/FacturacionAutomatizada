@@ -18,6 +18,7 @@ public class FixtureDteController {
 
     @GetMapping("/api/health")
     public Map<String, String> health() {
+        adapter.verifyAvailable();
         return Map.of("status", "UP", "mode", "fixture", "externalConnectivity", "DISABLED");
     }
 

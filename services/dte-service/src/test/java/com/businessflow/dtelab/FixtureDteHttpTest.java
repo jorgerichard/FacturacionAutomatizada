@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "businessflow.dte.provider=fixture")
+@SpringBootTest(properties = {"businessflow.dte.provider=fixture", "businessflow.dte.store=memory"})
 @AutoConfigureMockMvc
 class FixtureDteHttpTest {
     private static final String PATH = "/internal/dte/mock/submissions";
