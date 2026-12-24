@@ -1,0 +1,83 @@
+name: BusinessFlow master data M3
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/master-data.yml
+      - scripts/ci-master-data.py
+      - backend/**
+      - services/customer-service/**
+      - services/gateway-service/**
+      - services/bff-service/**
+      - docker-compose.yml
+
+permissions:
+  contents: read
+
+jobs:
+  master-data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: businessflow-master-data-ci
+      COMPOSE_FILE: docker-compose.yml:/tmp/businessflow-master-data-ci.yml
+      DB_PASSWORD: ci-only-database-password
+      MYSQL_ROOT_PASSWORD: ci-only-root-password
+      RABBITMQ_PASSWORD: ci-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
+      JWT_SECRET: ci-only-master-data-fixture-key-not-for-runtime-2026
+      ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: m3-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-m3-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: m3-operator@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-m3-operator-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      DOCUMENT_MAIL_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            services/bff-service/pom.xml
+
+      - name: Build Compose-required jars and validate diagnostic syntax
+        run: |
+          python3 -m py_compile scripts/ci-master-data.py
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml -DskipTests package
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -DskipTests package
+
+      - name: Start disposable BusinessFlow services
+        run: |
+          cat > /tmp/businessflow-master-data-ci.yml <<'COMPOSE'
+          services:
+            auth-service:
+              depends_on:
+                mysql-init:
+                  condition: service_completed_successfully
+          COMPOSE
+          docker compose config --quiet
+          docker compose --parallel 2 up -d --build bff-service
+
+      - name: Validate master data, permissions and MySQL constraints
+        run: python3 -u scripts/ci-master-data.py
+
+      - name: Show container status on diagnostic failure
+        if: failure()
+        run: docker compose ps -a
+
+      - name: Remove disposable services and data
+        if: always()
+        run: |
+          if [ -f /tmp/businessflow-master-data-ci.yml ]; then
+            docker compose down -v --remove-orphans
+          fi

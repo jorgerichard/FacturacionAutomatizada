@@ -12,6 +12,7 @@ import java.util.List;
 
 @Repository
 public interface InventoryRepository extends JpaRepository<InventoryItemEntity, Long> {
+    boolean existsBySkuIgnoreCase(String sku);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select item from InventoryItemEntity item where item.sku = :sku order by item.id")
     List<InventoryItemEntity> lockSkuMatches(@Param("sku") String sku);

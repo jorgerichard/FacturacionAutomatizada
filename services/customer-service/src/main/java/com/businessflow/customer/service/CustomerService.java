@@ -5,6 +5,9 @@ import com.businessflow.customer.dto.CustomerResponse;
 import com.businessflow.customer.entity.CustomerEntity;
 import com.businessflow.customer.repository.CustomerRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.annotation.Transactional;
+import java.util.Locale;
 
 import java.util.List;
 
@@ -29,26 +32,37 @@ public class CustomerService {
         return toResponse(find(id));
     }
 
+    @Transactional
     public CustomerResponse create(CustomerRequest request) {
-        validate(request);
-        if (repository.existsByRut(request.rut().trim())) {
-            throw new IllegalArgumentException("Ya existe un cliente con ese RUT");
-        }
-        CustomerEntity entity = new CustomerEntity(
-                request.name().trim(),
-                request.rut().trim(),
-                request.email().trim()
-        );
-        return toResponse(repository.save(entity));
+        String rut = validate(request);
+        rejectDuplicate(rut, null);
+        return persist(new CustomerEntity(request.name().trim(), rut, request.email().trim()));
     }
 
+    @Transactional
     public CustomerResponse update(Long id, CustomerRequest request) {
-        validate(request);
+        String rut = validate(request);
         CustomerEntity entity = find(id);
+        rejectDuplicate(rut, id);
         entity.setName(request.name().trim());
-        entity.setRut(request.rut().trim());
+        entity.setRut(rut);
         entity.setEmail(request.email().trim());
-        return toResponse(repository.save(entity));
+        return persist(entity);
+    }
+
+    private void rejectDuplicate(String rut, Long id) {
+        if (repository.countOtherCanonicalRut(rut.replace("-", ""), id == null ? -1L : id) > 0) {
+            throw new CustomerConflictException();
+        }
+    }
+
+    private CustomerResponse persist(CustomerEntity entity) {
+        try {
+            return toResponse(repository.saveAndFlush(entity));
+        } catch (DataIntegrityViolationException ex) {
+            // Canonical new writes share the existing unique database constraint.
+            throw new CustomerConflictException();
+        }
     }
 
     public void delete(Long id) {
@@ -60,16 +74,39 @@ public class CustomerService {
                 .orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
-    private void validate(CustomerRequest request) {
-        if (request == null || request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("El nombre del cliente es obligatorio");
+    private String validate(CustomerRequest request) {
+        if (request == null || request.name() == null || request.name().isBlank()
+                || request.name().trim().length() > 255) {
+            throw new IllegalArgumentException("El nombre del cliente es obligatorio (máximo 255 caracteres)");
         }
-        if (request.rut() == null || request.rut().isBlank()) {
-            throw new IllegalArgumentException("El RUT del cliente es obligatorio");
+        if (request.email() == null || request.email().trim().length() > 255
+                || !request.email().trim().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) {
+            throw new IllegalArgumentException("El email del cliente no es válido");
         }
-        if (request.email() == null || request.email().isBlank() || !request.email().contains("@")) {
-            throw new IllegalArgumentException("El email del cliente no es valido");
+        return canonicalRut(request.rut());
+    }
+
+    private String canonicalRut(String value) {
+        if (value == null || value.length() > 32
+                || !value.trim().matches("(?:[0-9]{1,8}|[0-9]{1,2}(?:\\.[0-9]{3}){1,2})-?[0-9Kk]")) {
+            throw new IllegalArgumentException("Ingresa un RUT válido");
         }
+        String compact = value.trim().replace(".", "").replace("-", "").toUpperCase(Locale.ROOT);
+        String digits = compact.substring(0, compact.length() - 1);
+        if (digits.length() > 8 || digits.charAt(0) == '0') {
+            throw new IllegalArgumentException("Ingresa un RUT válido");
+        }
+        int sum = 0, factor = 2;
+        for (int i = digits.length() - 1; i >= 0; i--) {
+            sum += (digits.charAt(i) - '0') * factor;
+            factor = factor == 7 ? 2 : factor + 1;
+        }
+        int check = 11 - sum % 11;
+        char expected = check == 11 ? '0' : check == 10 ? 'K' : (char) ('0' + check);
+        if (compact.charAt(compact.length() - 1) != expected) {
+            throw new IllegalArgumentException("El dígito verificador del RUT no es válido");
+        }
+        return digits + "-" + expected;
     }
 
     private CustomerResponse toResponse(CustomerEntity entity) {

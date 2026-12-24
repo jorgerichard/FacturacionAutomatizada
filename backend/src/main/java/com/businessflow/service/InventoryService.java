@@ -6,6 +6,8 @@ import com.businessflow.dto.InventoryMovementRequest;
 import com.businessflow.entity.InventoryItemEntity;
 import com.businessflow.repository.InventoryRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -28,9 +30,24 @@ public class InventoryService {
                 .toList();
     }
 
+    @Transactional
     public InventoryItemResponse createInventoryItem(InventoryItemCreateRequest request) {
-        InventoryItemEntity entity = inventoryRepository.save(new InventoryItemEntity(request.name(), request.sku(), request.stock(), request.price()));
-        return toResponse(entity);
+        if (request == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Inventario requerido.");
+        String name = MasterDataValidation.required(request.name(), "Nombre");
+        String sku = MasterDataValidation.required(request.sku(), "SKU");
+        Double price = MasterDataValidation.price(request.price());
+        if (request.stock() == null || !request.stock().isIntegralNumber()
+                || !request.stock().canConvertToInt() || request.stock().intValue() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El stock debe ser un entero no negativo.");
+        }
+        if (inventoryRepository.existsBySkuIgnoreCase(sku)) throw MasterDataValidation.duplicateSku();
+        try {
+            return toResponse(inventoryRepository.saveAndFlush(
+                    new InventoryItemEntity(name, sku, request.stock().intValue(), price)));
+        } catch (DataIntegrityViolationException ex) {
+            // Concurrent creation is resolved by the unique index, without duplicate stock rows.
+            throw MasterDataValidation.duplicateSku();
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

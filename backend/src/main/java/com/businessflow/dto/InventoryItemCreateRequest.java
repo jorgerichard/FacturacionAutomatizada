@@ -1,4 +1,6 @@
 package com.businessflow.dto;
 
-public record InventoryItemCreateRequest(String name, String sku, Integer stock, Double price) {
+import com.fasterxml.jackson.databind.JsonNode;
+
+public record InventoryItemCreateRequest(String name, String sku, JsonNode stock, Double price) {
 }
