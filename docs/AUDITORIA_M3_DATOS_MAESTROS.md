@@ -30,3 +30,15 @@ Los índices pueden rechazar una migración si el inventario histórico contiene
 
 ## Evidencia
 `BusinessFlow master data M3` ejecuta pruebas HTTP BFF/Gateway y SQL en MySQL aislado con correo deshabilitado. Comprueba negativos, RUT, conflictos, concurrencia, roles y persistencia. El flujo E2E de venta/factura/boleta se valida en la CI integral existente. La aprobación de M3 por el responsable permanece pendiente hasta revisión de los resultados y del esquema de destino.
+
+## Relaciones producto, venta y stock (segunda revisión)
+
+El SKU del catálogo se puede corregir cuando no está vinculado a inventario ni ventas. Se bloquea el cambio cuando el identificador o SKU ya participa en órdenes o stock; la creación de venta y modificación de producto se serializan sobre el mismo producto. Confirmar borrador compara el SKU histórico con el catálogo vigente y rechaza discrepancias sin descontar. No se reescriben ventas históricas ni cancelaciones; la relación inventario-producto sigue siendo lógica, no FK. La conciliación de altas de inventario y una futura clave foránea requieren especificar el modelo maestro antes de cambiarlo.
+
+Consultas de lectura antes de migrar datos históricos:
+
+```sql
+SELECT s.id AS sale_id, s.product_id FROM businessflow.sales_order_entity s LEFT JOIN businessflow.product_entity p ON p.id=s.product_id WHERE p.id IS NULL;
+SELECT s.id AS sale_id FROM businessflow.sales_order_entity s JOIN businessflow.product_entity p ON p.id=s.product_id WHERE s.status='Borrador' AND NOT (BINARY s.product_sku <=> BINARY p.sku);
+SELECT s.id AS sale_id, s.stock_item_id FROM businessflow.sales_order_entity s LEFT JOIN businessflow.inventory_item_entity i ON i.id=s.stock_item_id WHERE s.inventory_applied=1 AND s.cancellation_guard_enabled=1 AND (i.id IS NULL OR NOT (BINARY s.product_sku <=> BINARY i.sku));
+```

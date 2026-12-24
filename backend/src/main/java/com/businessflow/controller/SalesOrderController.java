@@ -57,7 +57,7 @@ public class SalesOrderController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Order create(@RequestBody Create request) {
         String customer = request.customerName() == null ? "" : request.customerName().trim();
         if (customer.isBlank() || customer.length() > 255) {
@@ -77,7 +77,7 @@ public class SalesOrderController {
         if (productId <= 0 || quantity <= 0) {
             throw badRequest("Selecciona un producto e ingresa una cantidad mayor que cero.");
         }
-        var product = products.findById(productId).orElseThrow(() ->
+        var product = products.lockById(productId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el producto."));
         Double catalogPrice = product.getPrice();
         if (catalogPrice == null || !Double.isFinite(catalogPrice) || catalogPrice < 0
@@ -109,6 +109,13 @@ public class SalesOrderController {
         if (!"Borrador".equals(order.getStatus()) || order.isInventoryApplied()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "La orden no es un borrador. Las órdenes históricas no descuentan stock retroactivamente.");
+        }
+        // Never use a draft's historical SKU to debit stock belonging to another product.
+        var currentProduct = products.lockById(order.getProductId()).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.CONFLICT, "El producto de esta orden ya no existe."));
+        if (!order.getProductSku().equals(currentProduct.getSku())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El SKU del borrador ya no coincide con el producto. Revisa la orden antes de confirmarla.");
         }
         Long stockItemId = inventory.deductForConfirmedSale(order.getProductSku(), order.getQuantity());
         order.markConfirmedWithInventory(stockItemId);

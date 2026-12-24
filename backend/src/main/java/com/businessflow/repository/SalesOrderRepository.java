@@ -9,6 +9,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface SalesOrderRepository extends JpaRepository<SalesOrderEntity, Long> {
+    boolean existsByProductId(Long productId);
+    boolean existsByProductSkuIgnoreCase(String sku);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select sale from SalesOrderEntity sale where sale.id = :id")
     Optional<SalesOrderEntity> lockById(@Param("id") Long id);

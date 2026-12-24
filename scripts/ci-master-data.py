@@ -121,6 +121,19 @@ def main():
     assert sql("businessflow", "SELECT COUNT(*) FROM inventory_item_entity;") == "1"
     assert sql("businessflow", "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='businessflow' AND index_name IN ('uk_product_entity_sku','uk_inventory_item_sku') AND NON_UNIQUE=0;") == "2"
     print("QA_M3_INVENTORY PASS validated integer stock, duplicate race, role and balance")
+    # Preserve SKU identity once inventory or a sales draft uses it.
+    request(f"/products/{a['id']}", "PUT", {**update, "sku": "M3-REASSIGNED"}, admin, (409,))
+    request(f"/products/{b['id']}", "PUT", {"name": "QA B", "sku": "M3-B-NEW", "price": 200}, admin)
+    order = request("/sales-orders", "POST", {"customerName":"Venta sintética M3",
+        "productId": b["id"], "quantity": 1, "status": "Borrador"}, admin, (201,))[1]
+    request(f"/products/{b['id']}", "PUT", {"name": "QA B", "sku": "M3-B-OTHER", "price": 200}, admin, (409,))
+    # Simulate a historical stale draft using direct SQL ONLY in the disposable database.
+    sql("businessflow", f"UPDATE product_entity SET sku='M3-B-OTHER' WHERE id={int(b['id'])};")
+    sql("businessflow", "INSERT INTO inventory_item_entity(name,sku,stock,price) VALUES ('Stock de SKU anterior QA','M3-B-NEW',9,200);")
+    request(f"/sales-orders/{order['id']}/confirm", "POST", None, admin, (409,))
+    assert sql("businessflow", "SELECT stock FROM inventory_item_entity WHERE sku='M3-B-NEW';") == "9"
+    assert sql("businessflow", f"SELECT status FROM sales_order_entity WHERE id={int(order['id'])};") == "Borrador"
+    print("QA_M3_RELATIONS PASS linked SKU cannot change, stale draft cannot debit stock")
     print("QA_M3 PASS synthetic MySQL BFF/Gateway; approval remains pending")
 
 if __name__ == "__main__":
