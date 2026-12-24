@@ -1,6 +1,8 @@
 """M3 master-data and basic role contract on disposable MySQL; never use real data."""
 import concurrent.futures
 import json
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import os
 import subprocess
 import time
@@ -209,6 +211,39 @@ def main():
     assert sql("billing_db", f"SELECT COUNT(*) FROM billing_invoices WHERE sale_order_id={int(identified_sale['id'])} AND customer_id={int(registered)};") == "1"
     assert sql("receipt_db", "SELECT COUNT(*) FROM receipt_entity;") == "0"
     print("QA_M4_CUSTOMER PASS verified customer ID/name, immutable quote-sale-invoice relationship, wrong buyer rejected before reservation, legacy/prospect preserved")
+
+    # HU17: dates are recorded when stock is actually confirmed, not at migration.
+    today = datetime.now(ZoneInfo("America/Santiago")).date()
+    yesterday = today - timedelta(days=1)
+    report_path = f"/sales-orders/report?from={today}&to={today}"
+    request(report_path, expected=(401,))
+    report = request(report_path, token=user)[1]
+    assert report["confirmedCount"] == 2 and report["confirmedTotal"] == 380
+    assert report["cancelledCount"] == 0 and report["totalRows"] == 2
+    assert {row["id"] for row in report["rows"]} == {sale["id"], identified_sale["id"]}
+    assert all(row["confirmedAt"].endswith("Z") for row in report["rows"])
+    linked_report = request(report_path + f"&customerId={registered}", token=admin)[1]
+    assert linked_report["confirmedCount"] == 1 and linked_report["confirmedTotal"] == 130
+    assert linked_report["rows"][0]["customerId"] == registered
+    request(f"/sales-orders/report?from={today}&to={yesterday}", token=admin, expected=(400,))
+    request(report_path+"&status=Pagada", token=admin, expected=(400,))
+    # Simulate a genuinely previous-day confirmation in the isolated database.
+    sql("businessflow", f"UPDATE sales_order_entity SET confirmed_at='{yesterday} 12:00:00' WHERE id={int(sale['id'])};")
+    after = request(report_path, token=admin)[1]
+    assert after["confirmedCount"] == 1 and after["confirmedTotal"] == 130
+    previous_path = f"/sales-orders/report?from={yesterday}&to={yesterday}"
+    earlier = request(previous_path, token=admin)[1]
+    assert earlier["confirmedCount"] == 1 and earlier["confirmedTotal"] == 250
+    request(f"/sales-orders/{sale['id']}/cancel", "POST", {"reason":"Anulación QA reportes","confirmed":True}, admin)
+    cancelled = request(previous_path + "&status=Anulada", token=admin)[1]
+    assert cancelled["confirmedCount"] == 0 and cancelled["cancelledCount"] == 1 and cancelled["cancelledTotal"] == 250
+    assert request(previous_path + "&status=Confirmada", token=admin)[1]["totalRows"] == 0
+    # Historical row is not assigned a date or silently included in the selected period.
+    sql("businessflow", f"INSERT INTO sales_order_entity(customer_name,product_id,product_name,product_sku,quantity,unit_price,total,status,inventory_applied,cancellation_guard_enabled) VALUES ('Historica reporte QA',{int(a['id'])},'QA A','M3-A',1,100,100,'Confirmada',TRUE,FALSE);")
+    final = request(report_path, token=admin)[1]
+    assert final["undatedCount"] == 1 and final["confirmedTotal"] == 130
+    print("QA_HU17_SALES PASS confirmed UTC timestamp, Chile range, customer/status filters, cancellation separated, legacy excluded, totals reconciled")
+
 
 
 

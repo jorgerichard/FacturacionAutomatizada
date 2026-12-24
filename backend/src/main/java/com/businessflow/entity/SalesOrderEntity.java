@@ -8,6 +8,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @Table(name = "sales_order_entity")
@@ -51,6 +53,9 @@ public class SalesOrderEntity {
 
     @Column(name = "cancellation_guard_enabled", nullable = false)
     private boolean cancellationGuardEnabled;
+
+    @Column(name = "confirmed_at")
+    private LocalDateTime confirmedAt;
 
     @Column(name = "stock_item_id")
     private Long stockItemId;
@@ -105,6 +110,7 @@ public class SalesOrderEntity {
     public boolean isInventoryApplied() { return inventoryApplied; }
 
     public boolean isCancellationGuardEnabled() { return cancellationGuardEnabled; }
+    public LocalDateTime getConfirmedAt() { return confirmedAt; }
     public Long getStockItemId() { return stockItemId; }
     public Long getInvoiceReservedCustomerId() { return invoiceReservedCustomerId; }
 
@@ -112,6 +118,7 @@ public class SalesOrderEntity {
         status = "Confirmada";
         inventoryApplied = true;
         stockItemId = itemId;
+        if (confirmedAt == null) confirmedAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }
 
     public void reserveInvoiceCustomer(Long customerId, LocalDateTime reservedAt) {

@@ -5,6 +5,18 @@ import DocumentMailButton from './DocumentMailButton';
 
 const initialOrder = { customerName: '', customerId: '', productId: '', quantity: '1', status: 'Borrador' };
 
+function chileToday() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return fields.year + '-' + fields.month + '-' + fields.day;
+}
+
+function initialReportFilter() {
+  const today = chileToday();
+  return { from: today.slice(0, 7) + '-01', to: today, customerId: '0', status: 'Todos' };
+}
+
 const navItems = [
   { key: 'overview', label: 'Resumen', icon: '📊' },
   { key: 'customers', label: 'Clientes', icon: '👥' },
@@ -14,6 +26,7 @@ const navItems = [
   { key: 'sales', label: 'Ventas', icon: '💰' },
   { key: 'invoices', label: 'Facturas', icon: '🧾' },
   { key: 'collections', label: 'Cobranzas', icon: '💳' },
+  { key: 'reports', label: 'Reportes', icon: '📈' },
   { key: 'receipts', label: 'Boletas', icon: '📄' },
 ];
 
@@ -25,6 +38,10 @@ function App() {
   const [invoices, setInvoices] = useState([]);
   const [inventory, setInventory] = useState([]);
   const [dashboard, setDashboard] = useState(null);
+  const [reportFilter, setReportFilter] = useState(initialReportFilter);
+  const [salesReport, setSalesReport] = useState(null);
+  const [loadingSalesReport, setLoadingSalesReport] = useState(false);
+  const reportRequest = useRef(0);
   const [token, setToken] = useState(localStorage.getItem('bf-token') || '');
   const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('bf-token'));
   const [email, setEmail] = useState('');
@@ -451,6 +468,10 @@ function App() {
     setEmail('');
     setPassword('');
     setActiveView('overview');
+    reportRequest.current += 1;
+    setSalesReport(null);
+    setLoadingSalesReport(false);
+    setReportFilter(initialReportFilter());
     setCustomers([]);
     setProducts([]);
     quotationsRevision.current += 1;
@@ -949,6 +970,30 @@ function App() {
       }
     } catch (error) {
       handleApiError(error);
+    }
+  };
+
+  const loadSalesReport = async (page = 0, filters = reportFilter) => {
+    const revision = ++reportRequest.current;
+    setLoadingSalesReport(true);
+    setStatusError('');
+    setSalesReport(null);
+    try {
+      const params = new URLSearchParams({ from: filters.from, to: filters.to,
+        customerId: String(filters.customerId), status: filters.status, page: String(page) });
+      const response = await fetchWithAuth('/api/sales-orders/report?' + params.toString());
+      if (revision !== reportRequest.current) return;
+      if (!response?.ok) {
+        const details = await response?.json().catch(() => null);
+        setStatusError(details?.message || 'Reporte de ventas no disponible.');
+        return;
+      }
+      const result = await response.json();
+      if (revision === reportRequest.current) setSalesReport(result);
+    } catch (error) {
+      if (revision === reportRequest.current) handleApiError(error);
+    } finally {
+      if (revision === reportRequest.current) setLoadingSalesReport(false);
     }
   };
 
@@ -1734,6 +1779,45 @@ function App() {
                   </div>
                 </section>
               </>
+            ) : null}
+
+            {activeView === 'reports' ? (
+              <section style={{ background: '#111827', border: '1px solid rgba(148,163,184,.2)', padding: '1rem', borderRadius: '16px' }}>
+                <h2 style={{ color: '#f8fafc' }}>Reporte comercial de ventas</h2>
+                <p style={{ color: '#cbd5e1' }}>Fecha de confirmación (hora de Chile). Ventas vigentes y anuladas se muestran por separado; no equivale a facturación ni cobranza.</p>
+                <form onSubmit={event => { event.preventDefault(); loadSalesReport(); }} style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'end' }}>
+                  <label>Desde <input aria-label="Desde" type="date" required value={reportFilter.from} onChange={e => setReportFilter({ ...reportFilter, from: e.target.value })} /></label>
+                  <label>Hasta <input aria-label="Hasta" type="date" required value={reportFilter.to} onChange={e => setReportFilter({ ...reportFilter, to: e.target.value })} /></label>
+                  <label>Cliente <select aria-label="Cliente del reporte" value={reportFilter.customerId} onChange={e => setReportFilter({ ...reportFilter, customerId: e.target.value })}>
+                    <option value="0">Todos (incluye prospectos)</option>
+                    {customers.map(c => <option key={c.id} value={c.id}>{c.name} ({c.rut})</option>)}
+                  </select></label>
+                  <label>Estado <select aria-label="Estado de la venta" value={reportFilter.status} onChange={e => setReportFilter({ ...reportFilter, status: e.target.value })}>
+                    <option>Todos</option><option>Confirmada</option><option>Anulada</option>
+                  </select></label>
+                  <button type="submit" disabled={loadingSalesReport}>Consultar reporte</button>
+                </form>
+                {loadingSalesReport && <p>Consultando ventas registradas...</p>}
+                {salesReport && (
+                  <>
+                    <p>Período consultado: {salesReport.from} al {salesReport.to}</p>
+                    <p aria-label="Ventas confirmadas del período">Confirmadas vigentes: {salesReport.confirmedCount} · ${salesReport.confirmedTotal.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</p>
+                    <p>Anuladas con confirmación registrada: {salesReport.cancelledCount} · ${salesReport.cancelledTotal.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</p>
+                    <p>Sin fecha verificable (excluidas): {salesReport.undatedCount}</p>
+                    <p>Las anulaciones se reflejan según el estado actual, no como reconstrucción de cierres históricos.</p>
+                    {salesReport.rows.length > 0 ? <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', textAlign: 'left' }}><thead><tr>
+                      <th>Orden</th><th>Cliente</th><th>SKU</th><th>Fecha confirmación</th><th>Estado</th><th>Total</th>
+                    </tr></thead><tbody>{salesReport.rows.map(row => <tr key={row.id}>
+                      <td>#{row.id}</td><td>{row.customerName}{row.customerId == null ? ' (sin vincular)' : ''}</td><td>{row.sku}</td>
+                      <td>{new Date(row.confirmedAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</td><td>{row.status}</td>
+                      <td>${row.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
+                    </tr>)}</tbody></table></div> : <p>No hay ventas con fecha registrada para estos filtros.</p>}
+                    <p>Página {salesReport.page + 1} · {salesReport.totalRows} registros</p>
+                    <button type="button" disabled={salesReport.page === 0 || loadingSalesReport} onClick={() => loadSalesReport(salesReport.page - 1, salesReport)}>Anterior</button>
+                    <button type="button" disabled={(salesReport.page + 1) * salesReport.pageSize >= salesReport.totalRows || loadingSalesReport} onClick={() => loadSalesReport(salesReport.page + 1, salesReport)}>Siguiente</button>
+                  </>
+                )}
+              </section>
             ) : null}
 
             {activeView === 'receipts' ? (

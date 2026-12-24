@@ -525,6 +525,20 @@ async function verifySalesStockDeduction(browser, token, attempt, operatorToken,
     assert.deepEqual(await Promise.all(['/invoices', '/receipts'].map(async endpoint =>
       (await api(endpoint, { token })).map(item => String(item.id)).sort())), baselineDocuments);
     assert.equal((await captured()).length, baselineMessages);
+    await page.getByRole('navigation').getByRole('button', { name: /Reportes/ }).click();
+    await page.getByRole('heading', { name: 'Reporte comercial de ventas' }).waitFor();
+    const [reportResponse] = await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/sales-orders/report?') && r.request().method() === 'GET'),
+      page.getByRole('button', { name: 'Consultar reporte' }).click(),
+    ]);
+    assert.equal(reportResponse.status(), 200);
+    const report = await reportResponse.json();
+    assert.ok(report.rows.some(row => row.id === draft.id));
+    assert.ok(report.rows.some(row => row.id === concurrent.id));
+    assert.ok(report.undatedCount >= 1);
+    await page.locator('[aria-label="Ventas confirmadas del período"]').waitFor();
+    assert.ok((await page.locator('[aria-label="Ventas confirmadas del período"]').innerText()).includes(String(report.confirmedCount)));
+    console.log('QA_HU17_UI PASS report renders live confirmed orders and historic undated count');
     console.log('QA_SALES_STOCK PASS draft=20 ui_confirmation=18 concurrent_confirmation=14 retry=14 unchanged_after_reload=true insufficient=409 missing=404 duplicate_sku_sql=1062 historical_unchanged=true no_document_or_email_side_effect=true');
   }, true);
 }
