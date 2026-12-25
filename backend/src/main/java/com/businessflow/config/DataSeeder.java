@@ -1,5 +1,6 @@
 package com.businessflow.config;
 
+import java.math.BigDecimal;
 import com.businessflow.entity.CustomerEntity;
 import com.businessflow.entity.InventoryItemEntity;
 import com.businessflow.entity.InvoiceEntity;
@@ -50,14 +51,14 @@ public class DataSeeder {
             }
 
             if (productRepository.count() == 0) {
-                productRepository.save(new ProductEntity("Monitor 24", "MON-24", 189990.0));
-                productRepository.save(new ProductEntity("Teclado Mecánico", "TEC-MEC", 89990.0));
-                productRepository.save(new ProductEntity("Laptop Pro", "LAP-PRO", 899990.0));
+                productRepository.save(new ProductEntity("Monitor 24", "MON-24", new BigDecimal("189990")));
+                productRepository.save(new ProductEntity("Teclado Mecánico", "TEC-MEC", new BigDecimal("89990")));
+                productRepository.save(new ProductEntity("Laptop Pro", "LAP-PRO", new BigDecimal("899990")));
             }
 
             if (quotationRepository.count() == 0) {
-                quotationRepository.save(new QuotationEntity("Acme SpA", "Monitor 24", 2, 379980.0));
-                quotationRepository.save(new QuotationEntity("Beta Ltda", "Laptop Pro", 1, 899990.0));
+                quotationRepository.save(new QuotationEntity("Acme SpA", "Monitor 24", 2, new BigDecimal("379980")));
+                quotationRepository.save(new QuotationEntity("Beta Ltda", "Laptop Pro", 1, new BigDecimal("899990")));
             }
 
             if (invoiceRepository.count() == 0) {
@@ -66,8 +67,8 @@ public class DataSeeder {
             }
 
             if (inventoryRepository.count() == 0) {
-                inventoryRepository.save(new InventoryItemEntity("Monitor 24", "MON-24", 12, 179990.0));
-                inventoryRepository.save(new InventoryItemEntity("Laptop Pro", "LAP-PRO", 5, 899990.0));
+                inventoryRepository.save(new InventoryItemEntity("Monitor 24", "MON-24", 12, new BigDecimal("179990")));
+                inventoryRepository.save(new InventoryItemEntity("Laptop Pro", "LAP-PRO", 5, new BigDecimal("899990")));
             }
 
             if (userRepository.count() == 0) {

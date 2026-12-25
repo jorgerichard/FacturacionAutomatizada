@@ -110,7 +110,7 @@ public class BffController {
     }
 
     @GetMapping("/products")
-    public Mono<ResponseEntity<Object>> products(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+    public Mono<ResponseEntity<String>> products(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -118,13 +118,13 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/products")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PutMapping("/products/{id}")
-    public Mono<ResponseEntity<Object>> updateProduct(@PathVariable Long id,
+    public Mono<ResponseEntity<String>> updateProduct(@PathVariable Long id,
                                                       @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-                                                      @RequestBody Object body) {
+                                                      @RequestBody String body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -134,7 +134,7 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/dashboard")
@@ -212,7 +212,7 @@ public class BffController {
     }
 
     @GetMapping("/inventory")
-    public Mono<ResponseEntity<Object>> inventory(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+    public Mono<ResponseEntity<String>> inventory(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -220,13 +220,13 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/inventory")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/inventory/movements")
-    public Mono<ResponseEntity<Object>> registerInventoryMovement(
+    public Mono<ResponseEntity<String>> registerInventoryMovement(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestBody Object body) {
+            @RequestBody String body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -236,11 +236,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/sales-orders/report")
-    public Mono<ResponseEntity<Object>> salesReport(
+    public Mono<ResponseEntity<String>> salesReport(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam String from, @RequestParam String to,
             @RequestParam(defaultValue = "0") Long customerId,
@@ -252,11 +252,11 @@ public class BffController {
                 .uri("http://gateway-service:8080/api/sales-orders/report?from={from}&to={to}&customerId={customerId}&status={status}&page={page}",
                         from, to, customerId, status, page)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/sales-orders")
-    public Mono<ResponseEntity<Object>> salesOrders(
+    public Mono<ResponseEntity<String>> salesOrders(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
@@ -265,13 +265,13 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/sales-orders")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/sales-orders")
-    public Mono<ResponseEntity<Object>> createSalesOrder(
+    public Mono<ResponseEntity<String>> createSalesOrder(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestBody Object body) {
+            @RequestBody String body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -281,11 +281,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/sales-orders/{id}/confirm")
-    public Mono<ResponseEntity<Object>> confirmSalesOrder(
+    public Mono<ResponseEntity<String>> confirmSalesOrder(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @PathVariable Long id) {
         HttpHeaders headers = new HttpHeaders();
@@ -295,13 +295,13 @@ public class BffController {
         return webClient.post()
                 .uri("http://gateway-service:8080/api/sales-orders/{id}/confirm", id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/sales-orders/{id}/cancel")
-    public Mono<ResponseEntity<Object>> cancelSalesOrder(
+    public Mono<ResponseEntity<String>> cancelSalesOrder(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @PathVariable Long id, @RequestBody Object body) {
+            @PathVariable Long id, @RequestBody String body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -311,11 +311,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/sales-orders/{id}/cancellation")
-    public Mono<ResponseEntity<Object>> salesCancellation(
+    public Mono<ResponseEntity<String>> salesCancellation(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @PathVariable Long id) {
         HttpHeaders headers = new HttpHeaders();
@@ -325,11 +325,11 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/sales-orders/{id}/cancellation", id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/quotations")
-    public Mono<ResponseEntity<Object>> quotations(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+    public Mono<ResponseEntity<String>> quotations(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -337,12 +337,12 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/quotations")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/quotations")
-    public Mono<ResponseEntity<Object>> createQuotation(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-                                                        @RequestBody Object body) {
+    public Mono<ResponseEntity<String>> createQuotation(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                                        @RequestBody String body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -352,18 +352,18 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/quotations/{id}/convert")
-    public Mono<ResponseEntity<Object>> convertQuotation(@PathVariable Long id,
+    public Mono<ResponseEntity<String>> convertQuotation(@PathVariable Long id,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) headers.set(HttpHeaders.AUTHORIZATION, authorization);
         return webClient.post()
                 .uri("http://gateway-service:8080/api/quotations/{id}/convert", id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/invoices/report")

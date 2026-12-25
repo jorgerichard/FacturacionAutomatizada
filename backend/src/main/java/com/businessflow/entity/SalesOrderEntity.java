@@ -106,6 +106,8 @@ public class SalesOrderEntity {
     public int getQuantity() { return quantity; }
     public BigDecimal getUnitPrice() { return unitPrice; }
     public BigDecimal getTotal() { return total; }
+    public String getTotalExact() { return total == null ? null : total.stripTrailingZeros().toPlainString(); }
+    public String getUnitPriceExact() { return unitPrice == null ? null : unitPrice.stripTrailingZeros().toPlainString(); }
     public String getStatus() { return status; }
     public boolean isInventoryApplied() { return inventoryApplied; }
 

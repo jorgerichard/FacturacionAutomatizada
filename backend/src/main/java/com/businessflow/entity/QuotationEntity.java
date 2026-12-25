@@ -18,7 +18,8 @@ public class QuotationEntity {
     private Long customerId;
     private String productName;
     private Integer quantity;
-    private Double total;
+    @Column(precision = 19, scale = 4)
+    private BigDecimal total;
     private Long productId;
     private String productSku;
     @Column(precision = 19, scale = 4)
@@ -29,7 +30,7 @@ public class QuotationEntity {
     public QuotationEntity() {
     }
 
-    public QuotationEntity(String customerName, String productName, Integer quantity, Double total) {
+    public QuotationEntity(String customerName, String productName, Integer quantity, BigDecimal total) {
         this.customerName = customerName;
         this.productName = productName;
         this.quantity = quantity;
@@ -38,7 +39,7 @@ public class QuotationEntity {
 
     public QuotationEntity(Long customerId, String customerName, Long productId, String productName, String productSku,
                            Integer quantity, BigDecimal unitPrice, BigDecimal quotedTotal) {
-        this(customerName, productName, quantity, quotedTotal.doubleValue());
+        this(customerName, productName, quantity, quotedTotal);
         this.customerId = customerId;
         this.productId = productId;
         this.productSku = productSku;
@@ -68,7 +69,7 @@ public class QuotationEntity {
         return quantity;
     }
 
-    public Double getTotal() {
+    public BigDecimal getTotal() {
         return total;
     }
 }

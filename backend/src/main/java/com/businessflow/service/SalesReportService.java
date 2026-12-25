@@ -1,5 +1,6 @@
 package com.businessflow.service;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.businessflow.entity.SalesOrderEntity;
 import com.businessflow.repository.SalesOrderRepository;
 import org.springframework.data.domain.PageRequest;
@@ -56,6 +57,7 @@ public class SalesReportService {
 
     public record Row(Long id, Long customerId, String customerName, String productName, String sku,
                       int quantity, BigDecimal total, String status, String confirmedAt, Long quotationId) {
+        @JsonProperty("totalExact") public String totalExact() { return total == null ? null : total.stripTrailingZeros().toPlainString(); }
         static Row from(SalesOrderEntity sale) {
             return new Row(sale.getId(), sale.getCustomerId(), sale.getCustomerName(), sale.getProductName(),
                     sale.getProductSku(), sale.getQuantity(), sale.getTotal(), sale.getStatus(),
@@ -66,5 +68,8 @@ public class SalesReportService {
     public record Report(String from, String to, Long customerId, String status,
                          long confirmedCount, BigDecimal confirmedTotal,
                          long cancelledCount, BigDecimal cancelledTotal,
-                         long undatedCount, int page, int pageSize, long totalRows, List<Row> rows) {}
+                         long undatedCount, int page, int pageSize, long totalRows, List<Row> rows) {
+        @JsonProperty("confirmedTotalExact") public String confirmedTotalExact() { return confirmedTotal.stripTrailingZeros().toPlainString(); }
+        @JsonProperty("cancelledTotalExact") public String cancelledTotalExact() { return cancelledTotal.stripTrailingZeros().toPlainString(); }
+    }
 }

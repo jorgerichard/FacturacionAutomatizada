@@ -924,7 +924,7 @@ function App() {
 
   const handleStartProductEdit = (product) => {
     setEditingProductId(product.id);
-    setProductEditForm({ name: product.name, sku: product.sku, price: String(product.price) });
+    setProductEditForm({ name: product.name, sku: product.sku, price: product.priceExact ?? '' });
   };
 
   const handleCancelProductEdit = () => {
@@ -939,7 +939,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...productEditForm,
-          price: Number(productEditForm.price),
+          price: productEditForm.price.trim().replace(',', '.'),
         }),
       });
 
@@ -1347,7 +1347,7 @@ function App() {
                               <div style={{ display: 'grid', gap: '0.6rem', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
                                 <input value={productEditForm.name} onChange={(event) => setProductEditForm({ ...productEditForm, name: event.target.value })} placeholder="Nombre" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                 <input value={productEditForm.sku} onChange={(event) => setProductEditForm({ ...productEditForm, sku: event.target.value })} placeholder="SKU" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
-                                <input type="number" min="0" value={productEditForm.price} onChange={(event) => setProductEditForm({ ...productEditForm, price: event.target.value })} placeholder="Precio" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                                <input type="text" inputMode="decimal" value={productEditForm.price} onChange={(event) => setProductEditForm({ ...productEditForm, price: event.target.value })} placeholder="Precio" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                 <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                                   <button onClick={() => handleSaveProductEdit(product.id)} style={{ border: 'none', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Guardar</button>
                                   <button onClick={handleCancelProductEdit} style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#0f172a', color: '#e2e8f0', cursor: 'pointer' }}>Cancelar</button>
@@ -1359,7 +1359,7 @@ function App() {
                           <tr key={product.id} style={{ borderTop: '1px solid rgba(148, 163, 184, 0.12)' }}>
                             <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>{product.name}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{product.sku}</td>
-                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${product.price.toLocaleString('es-CL')}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{formatClp(product.priceExact)}</td>
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <button disabled={!isAdmin} onClick={() => handleStartProductEdit(product)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#7c3aed' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>
                             </td>
@@ -1420,7 +1420,7 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.customerName}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.productName}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.quantity}</td>
-                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.total == null ? "Sin total" : "$" + quotation.total.toLocaleString("es-CL", { maximumFractionDigits: 4 })}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{quotation.totalExact == null ? 'Sin total' : formatClp(quotation.totalExact)}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#cbd5e1' }}>
                               {quotation.saleId != null ? 'Orden #' + quotation.saleId
                                 : quotation.convertible ? (isAdmin ? <button type="button" disabled={savingQuotation || convertingQuotation !== null} onClick={() => handleConvertQuotation(quotation)}>
@@ -1543,7 +1543,7 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.customer}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.product}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{order.quantity}</td>
-                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${order.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{formatClp(order.totalExact)}</td>
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: order.status === 'Entregada' ? '#dcfce7' : '#fef3c7', color: order.status === 'Entregada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{order.status}</span>
                             </td>
@@ -1823,8 +1823,8 @@ function App() {
                 {salesReport && (
                   <>
                     <p>Período consultado: {salesReport.from} al {salesReport.to}</p>
-                    <p aria-label="Ventas confirmadas del período">Confirmadas vigentes: {salesReport.confirmedCount} · ${salesReport.confirmedTotal.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</p>
-                    <p>Anuladas con confirmación registrada: {salesReport.cancelledCount} · ${salesReport.cancelledTotal.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</p>
+                    <p aria-label="Ventas confirmadas del período">Confirmadas vigentes: {salesReport.confirmedCount} · {formatClp(salesReport.confirmedTotalExact)}</p>
+                    <p>Anuladas con confirmación registrada: {salesReport.cancelledCount} · {formatClp(salesReport.cancelledTotalExact)}</p>
                     <p>Sin fecha verificable (excluidas): {salesReport.undatedCount}</p>
                     <p>Las anulaciones se reflejan según el estado actual, no como reconstrucción de cierres históricos.</p>
                     {salesReport.rows.length > 0 ? <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', textAlign: 'left' }}><thead><tr>
@@ -1832,7 +1832,7 @@ function App() {
                     </tr></thead><tbody>{salesReport.rows.map(row => <tr key={row.id}>
                       <td>#{row.id}</td><td>{row.customerName}{row.customerId == null ? ' (sin vincular)' : ''}</td><td>{row.sku}</td>
                       <td>{new Date(row.confirmedAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</td><td>{row.status}</td>
-                      <td>${row.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
+                      <td>{formatClp(row.totalExact)}</td>
                     </tr>)}</tbody></table></div> : <p>No hay ventas con fecha registrada para estos filtros.</p>}
                     <p>Página {salesReport.page + 1} · {salesReport.totalRows} registros</p>
                     <button type="button" disabled={salesReport.page === 0 || loadingSalesReport} onClick={() => loadSalesReport(salesReport.page - 1, salesReport)}>Anterior</button>
@@ -2001,7 +2001,7 @@ function App() {
                           <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>{item.name}</td>
                           <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{item.sku}</td>
                           <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{item.stock}</td>
-                          <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${item.price.toLocaleString('es-CL')}</td>
+                          <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{formatClp(item.priceExact)}</td>
                         </tr>
                       ))}
                     </tbody>

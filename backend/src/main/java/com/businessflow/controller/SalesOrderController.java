@@ -1,5 +1,6 @@
 package com.businessflow.controller;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.businessflow.entity.SalesOrderEntity;
 import com.businessflow.entity.SalesOrderCancellationEntity;
 import com.businessflow.repository.SalesOrderCancellationRepository;
@@ -81,8 +82,8 @@ public class SalesOrderController {
         }
         var product = products.lockById(productId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el producto."));
-        Double catalogPrice = product.getPrice();
-        if (catalogPrice == null || !Double.isFinite(catalogPrice) || catalogPrice < 0
+        BigDecimal catalogPrice = product.getPrice();
+        if (catalogPrice == null || catalogPrice.signum() < 0
                 || product.getName() == null || product.getName().isBlank()
                 || product.getSku() == null || product.getSku().isBlank()) {
             throw badRequest("El producto no tiene datos válidos para registrar la orden.");
@@ -90,7 +91,7 @@ public class SalesOrderController {
         BigDecimal unitPrice;
         BigDecimal total;
         try {
-            unitPrice = BigDecimal.valueOf(catalogPrice).setScale(4, RoundingMode.UNNECESSARY);
+            unitPrice = catalogPrice.setScale(4, RoundingMode.UNNECESSARY);
             total = unitPrice.multiply(BigDecimal.valueOf(quantity));
             if (unitPrice.precision() > 19 || total.precision() > 19) throw new ArithmeticException();
         } catch (ArithmeticException ex) {
@@ -204,6 +205,8 @@ public class SalesOrderController {
     public record Create(String customerName, BigDecimal productId, BigDecimal quantity, String status, BigDecimal customerId) { }
     public record Order(Long id, String customer, Long productId, String product, String sku,
                         int quantity, BigDecimal unitPrice, BigDecimal total, String status, boolean inventoryApplied, boolean cancellationEligible, boolean invoiceReserved, Long quotationId, Long customerId) {
+        @JsonProperty("unitPriceExact") public String unitPriceExact() { return unitPrice == null ? null : unitPrice.stripTrailingZeros().toPlainString(); }
+        @JsonProperty("totalExact") public String totalExact() { return total == null ? null : total.stripTrailingZeros().toPlainString(); }
         static Order from(SalesOrderEntity e) {
             return new Order(e.getId(), e.getCustomerName(), e.getProductId(), e.getProductName(),
                     e.getProductSku(), e.getQuantity(), e.getUnitPrice(), e.getTotal(), e.getStatus(), e.isInventoryApplied(),

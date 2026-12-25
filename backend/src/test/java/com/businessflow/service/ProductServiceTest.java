@@ -1,5 +1,6 @@
 package com.businessflow.service;
 
+import java.math.BigDecimal;
 import com.businessflow.dto.ProductResponse;
 import com.businessflow.dto.ProductUpdateRequest;
 import com.businessflow.entity.ProductEntity;
@@ -36,24 +37,24 @@ class ProductServiceTest {
 
     @Test
     void updateProductPersistsChanges() {
-        ProductEntity entity = new ProductEntity("Viejo", "SKU-01", 100.0);
+        ProductEntity entity = new ProductEntity("Viejo", "SKU-01", new BigDecimal("100"));
         when(productRepository.lockById(1L)).thenReturn(Optional.of(entity));
         when(productRepository.saveAndFlush(any(ProductEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        ProductResponse response = productService.updateProduct(1L, new ProductUpdateRequest("Nuevo", "SKU-02", 200.0));
+        ProductResponse response = productService.updateProduct(1L, new ProductUpdateRequest("Nuevo", "SKU-02", new BigDecimal("200")));
 
         assertEquals("Nuevo", response.name());
         assertEquals("SKU-02", response.sku());
-        assertEquals(200.0, response.price());
+        assertEquals(0, new BigDecimal("200").compareTo(response.price()));
         verify(productRepository).saveAndFlush(any(ProductEntity.class));
     }
     @Test
     void linkedSkuCannotBeReassigned() {
-        ProductEntity entity = new ProductEntity("En uso", "SKU-01", 100.0);
+        ProductEntity entity = new ProductEntity("En uso", "SKU-01", new BigDecimal("100"));
         when(productRepository.lockById(1L)).thenReturn(Optional.of(entity));
         when(salesOrderRepository.existsByProductId(1L)).thenReturn(true);
         var error = assertThrows(ResponseStatusException.class,
-                () -> productService.updateProduct(1L, new ProductUpdateRequest("Nuevo", "SKU-02", 200.0)));
+                () -> productService.updateProduct(1L, new ProductUpdateRequest("Nuevo", "SKU-02", new BigDecimal("200"))));
         assertEquals(409, error.getStatusCode().value());
         verify(productRepository, never()).saveAndFlush(any(ProductEntity.class));
     }

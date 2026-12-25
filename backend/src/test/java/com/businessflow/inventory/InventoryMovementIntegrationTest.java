@@ -1,5 +1,6 @@
 package com.businessflow.inventory;
 
+import java.math.BigDecimal;
 import com.businessflow.entity.InventoryItemEntity;
 import com.businessflow.repository.InventoryRepository;
 import io.jsonwebtoken.Jwts;
@@ -37,7 +38,7 @@ class InventoryMovementIntegrationTest {
     void persistsExactSkuEntryAndExitWithoutChangingSimilarItem() throws Exception {
         InventoryItemEntity exact = create(7);
         InventoryItemEntity similar = repository.save(new InventoryItemEntity(
-                "Similar ficticio", exact.getSku() + "-MORE", 18, 100.0));
+                "Similar ficticio", exact.getSku() + "-MORE", 18, new BigDecimal("100")));
 
         move(exact.getSku(), "IN", "3", "ADMIN")
                 .andExpect(status().isOk())
@@ -69,7 +70,7 @@ class InventoryMovementIntegrationTest {
         assertThat(stock(item)).isEqualTo(7);
 
         InventoryItemEntity duplicate = repository.save(new InventoryItemEntity(
-                "Duplicado ficticio", item.getSku(), 17, 100.0));
+                "Duplicado ficticio", item.getSku(), 17, new BigDecimal("100")));
         move(item.getSku(), "IN", "2", "ADMIN").andExpect(status().isConflict());
         assertThat(stock(item)).isEqualTo(7);
         assertThat(stock(duplicate)).isEqualTo(17);
@@ -105,7 +106,7 @@ class InventoryMovementIntegrationTest {
 
     private InventoryItemEntity create(int stock) {
         return repository.save(new InventoryItemEntity(
-                "Inventario ficticio", "INVENTORY-QA-" + UUID.randomUUID(), stock, 100.0));
+                "Inventario ficticio", "INVENTORY-QA-" + UUID.randomUUID(), stock, new BigDecimal("100")));
     }
 
     private int stock(InventoryItemEntity item) {

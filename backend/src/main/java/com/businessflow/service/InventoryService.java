@@ -1,5 +1,6 @@
 package com.businessflow.service;
 
+import java.math.BigDecimal;
 import com.businessflow.dto.InventoryItemCreateRequest;
 import com.businessflow.dto.InventoryItemResponse;
 import com.businessflow.dto.InventoryMovementRequest;
@@ -35,7 +36,7 @@ public class InventoryService {
         if (request == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Inventario requerido.");
         String name = MasterDataValidation.required(request.name(), "Nombre");
         String sku = MasterDataValidation.required(request.sku(), "SKU");
-        Double price = MasterDataValidation.price(request.price());
+        BigDecimal price = MasterDataValidation.price(request.price());
         if (request.stock() == null || !request.stock().isIntegralNumber()
                 || !request.stock().canConvertToInt() || request.stock().intValue() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El stock debe ser un entero no negativo.");

@@ -466,11 +466,73 @@ def main():
     assert sql("receipt_db", "SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA='receipt_db' AND TABLE_NAME='receipt_entity' AND COLUMN_NAME='amount' AND DATA_TYPE='decimal' AND NUMERIC_PRECISION=19 AND NUMERIC_SCALE=4;") == "1"
     print("QA_RECEIPT_DECIMAL_RUNTIME PASS maximum DECIMAL exact across invoice, RabbitMQ outbox, automatic receipt, BFF/Gateway and idempotent recovery")
 
-
-
-
-
-
+    # Catalog V15: maximum precision through raw number and text, quotations,
+    # inventory, sale confirmation, invoice and RabbitMQ receipt. No real data.
+    exact = Decimal(max_amount)
+    sql("businessflow", "INSERT INTO product_entity(name,sku,price) VALUES ('QA catálogo exacto','V15-EXACT',1);")
+    product = next(p for p in request("/products", token=admin)[1] if p["sku"] == "V15-EXACT")
+    product_path = f"/products/{product['id']}"
+    body = {"name":"QA catálogo exacto","sku":"V15-EXACT","price":max_amount}
+    raw_product = ('{"name":"QA catálogo exacto","sku":"V15-EXACT","price":%s}' % max_amount).encode()
+    for base in (BFF,GATEWAY):
+        for input_price in (body,raw_product):
+            changed = request(product_path,"PUT",input_price,admin,base=base,parse_decimal=True)[1]
+            assert changed["price"] == exact and changed["priceExact"] == max_amount
+        for invalid in ("0.00001","1000000000000000","-1","NaN",""):
+            request(product_path,"PUT",{**body,"price":invalid},admin,(400,),base=base)
+        reread = next(p for p in request("/products",token=admin,base=base,parse_decimal=True)[1] if p["id"] == product["id"])
+        assert reread["price"] == exact and reread["priceExact"] == max_amount
+    assert sql("businessflow",f"SELECT price FROM product_entity WHERE id={int(product['id'])};") == max_amount
+    inventory_body = {"name":"QA precio inventario","sku":"V15-EXACT","stock":3,"price":max_amount}
+    for invalid in ("0.00001","1000000000000000","-1"):
+        request("/inventory","POST",{**inventory_body,"price":invalid},admin,(400,),base=GATEWAY)
+    raw_inventory = ('{"name":"QA precio inventario","sku":"V15-EXACT","stock":3,"price":%s}' % max_amount).encode()
+    item = request("/inventory","POST",raw_inventory,admin,(201,),base=GATEWAY,parse_decimal=True)[1]
+    assert item["price"] == exact and item["priceExact"] == max_amount
+    for base in (BFF,GATEWAY):
+        item = next(i for i in request("/inventory",token=admin,base=base,parse_decimal=True)[1] if i["sku"] == "V15-EXACT")
+        assert item["price"] == exact and item["priceExact"] == max_amount and item["stock"] == 3
+    quote_req = {"customerId":money_customer["id"],"productId":product["id"],"quantity":1}
+    sales_req = {**quote_req,"status":"Borrador"}
+    request("/quotations","POST",{**quote_req,"quantity":2},admin,(400,))
+    request("/sales-orders","POST",{**sales_req,"quantity":2},admin,(400,))
+    quote = request("/quotations","POST",quote_req,admin,(201,),parse_decimal=True)[1]
+    assert quote["total"] == quote["unitPrice"] == exact
+    assert quote["totalExact"] == quote["unitPriceExact"] == max_amount
+    assert sql("businessflow",f"SELECT COUNT(*) FROM quotation_entity WHERE id={int(quote['id'])} AND total={max_amount} AND quoted_total={max_amount} AND unit_price={max_amount};") == "1"
+    direct_sale = request("/sales-orders","POST",sales_req,admin,(201,),parse_decimal=True)[1]
+    assert direct_sale["unitPrice"] == direct_sale["total"] == exact
+    assert direct_sale["totalExact"] == max_amount
+    # Price edit after snapshot must not alter an existing quote or sale.
+    request(product_path,"PUT",{**body,"price":"24.5678"},admin)
+    sale = request(f"/quotations/{quote['id']}/convert","POST",None,admin,parse_decimal=True)[1]
+    assert sale["total"] == exact and sale["totalExact"] == max_amount
+    sales_report_path = f"/sales-orders/report?from={today}&to={today}"
+    before_report = request(sales_report_path,token=admin,parse_decimal=True)[1]
+    confirmed = request(f"/sales-orders/{sale['id']}/confirm","POST",None,admin,parse_decimal=True)[1]
+    assert confirmed["total"] == exact and confirmed["inventoryApplied"] is True
+    assert sql("businessflow","SELECT stock FROM inventory_item_entity WHERE sku='V15-EXACT';") == "2"
+    assert request(f"/sales-orders/{sale['id']}/confirm","POST",None,admin,parse_decimal=True)[1]["total"] == exact
+    assert sql("businessflow","SELECT stock FROM inventory_item_entity WHERE sku='V15-EXACT';") == "2"
+    for base in (BFF,GATEWAY):
+        report = request(sales_report_path,token=admin,base=base,parse_decimal=True)[1]
+        expected_sum = Decimal(before_report["confirmedTotalExact"]) + exact
+        assert report["confirmedTotal"] == Decimal(report["confirmedTotalExact"]) == expected_sum
+        row = next(row for row in report["rows"] if row["id"] == sale["id"])
+        assert row["total"] == Decimal(row["totalExact"]) == exact
+    issue = f"/invoices/from-sale/{sale['id']}"
+    invoiced = request(issue,"POST",{"customerId":money_customer["id"]},admin,(201,),parse_decimal=True)[1]
+    assert invoiced["total"] == exact and invoiced["totalExact"] == max_amount
+    iid = int(invoiced["id"])
+    assert request(issue,"POST",{"customerId":money_customer["id"]},admin,parse_decimal=True)[1]["id"] == iid
+    request(f"/invoices/{iid}/payment-status","PUT",{"paymentStatus":"Pagada"},admin)
+    def sale_receipt():
+        assert sql("receipt_db",f"SELECT COUNT(*) FROM receipt_entity WHERE invoice_id='{iid}' AND amount={max_amount};") == "1"
+        return True
+    until_ready(sale_receipt)
+    assert sql("billing_db",f"SELECT total FROM billing_payment_receipt_outbox WHERE invoice_id={iid};") == max_amount
+    assert sql("businessflow","SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='businessflow' AND ((table_name IN ('product_entity','inventory_item_entity') AND column_name='price') OR (table_name='quotation_entity' AND column_name='total')) AND data_type='decimal' AND numeric_precision=19 AND numeric_scale=4;") == "3"
+    print("QA_CATALOG_DECIMAL_RUNTIME PASS max exact product and inventory, snapshot quote/sale, overflow rejected, stock once, report sum, invoice and automatic receipt")
 
 
 if __name__ == "__main__":

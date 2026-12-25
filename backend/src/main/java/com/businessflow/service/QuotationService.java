@@ -14,7 +14,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -64,7 +63,7 @@ public class QuotationService {
         BigDecimal price;
         BigDecimal total;
         try {
-            price = BigDecimal.valueOf(MasterDataValidation.price(product.getPrice())).setScale(4, RoundingMode.UNNECESSARY);
+            price = MasterDataValidation.price(product.getPrice());
             total = price.multiply(BigDecimal.valueOf(quantity));
             if (price.precision() > 19 || total.precision() > 19) throw new ArithmeticException();
         } catch (ArithmeticException ex) {
@@ -103,7 +102,7 @@ public class QuotationService {
 
     private QuotationResponse toResponse(QuotationEntity q, Long saleId) {
         BigDecimal total = q.getQuotedTotal() != null ? q.getQuotedTotal()
-                : q.getTotal() != null && Double.isFinite(q.getTotal()) ? BigDecimal.valueOf(q.getTotal()) : null;
+                : q.getTotal();
         return new QuotationResponse(q.getId(), q.getCustomerName(), q.getProductName(), q.getQuantity(), total,
                 q.getProductId(), q.getProductSku(), q.getUnitPrice(), saleId, saleId == null && verifiedSnapshot(q), q.getCustomerId());
     }

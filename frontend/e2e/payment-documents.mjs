@@ -155,28 +155,30 @@ async function runNavigationSmoke(page, nav, token) {
     assert.equal(result.status, 0, 'Could not read the catalog fixture from isolated MySQL');
     const rows = result.stdout.trim().split(/\r?\n/);
     assert.equal(rows.length, 1);
-    return Number(rows[0]);
+    return rows[0];
   };
-  assert.equal(readCatalogPrice(), f.productPrice);
-  const fixturePrice = 1425.75;
+  assert.equal(readCatalogPrice(), '1234.5600');
+  const fixturePrice = '999999999999999.9999';
   try {
     await productSearch.fill(f.sku);
     const catalogRow = rowWith(page, f.sku);
     await catalogRow.getByRole('button', { name: 'Editar', exact: true }).click();
     const editing = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Cancelar', exact: true }) });
-    await editing.getByPlaceholder('Precio', { exact: true }).fill(String(fixturePrice));
+    await editing.getByPlaceholder('Precio', { exact: true }).fill('999999999999999,9999');
     const [updatedCatalog] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/api/products/' + catalogueItem.id) && r.request().method() === 'PUT'),
       editing.getByRole('button', { name: 'Guardar', exact: true }).click(),
     ]);
     assert.ok(updatedCatalog.ok());
-    const apiPrice = (await api('/products', { token })).find(p => p.id === catalogueItem.id).price;
+    const apiPrice = (await api('/products', { token })).find(p => p.id === catalogueItem.id).priceExact;
     assert.equal(apiPrice, fixturePrice);
     assert.equal(readCatalogPrice(), fixturePrice);
+    await rowWith(page, f.sku).getByRole('cell', { name: '$999.999.999.999.999,9999', exact: true }).waitFor();
+    console.log('QA_CATALOG_DECIMAL_UI PASS maximum exact price edited with decimal comma and preserved in MySQL');
   } finally {
     await api('/products/' + catalogueItem.id, { method: 'PUT', token,
       data: { name: f.product, sku: f.sku, price: f.productPrice } });
-    assert.equal(readCatalogPrice(), f.productPrice);
+    assert.equal(readCatalogPrice(), '1234.5600');
   }
   await reloadDiagnosticPage(page);
   console.log('QA_CATALOG_DATA PASS browser edit persisted in MySQL product_entity and product fixture restored');

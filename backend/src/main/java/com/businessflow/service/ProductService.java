@@ -1,5 +1,6 @@
 package com.businessflow.service;
 
+import java.math.BigDecimal;
 import com.businessflow.dto.ProductResponse;
 import com.businessflow.dto.ProductUpdateRequest;
 import com.businessflow.entity.ProductEntity;
@@ -43,7 +44,7 @@ public class ProductService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Producto no encontrado."));
         String name = MasterDataValidation.required(request.name(), "Nombre");
         String sku = MasterDataValidation.required(request.sku(), "SKU");
-        Double price = MasterDataValidation.price(request.price());
+        BigDecimal price = MasterDataValidation.price(request.price());
         if (productRepository.existsBySkuIgnoreCaseAndIdNot(sku, id)) {
             throw MasterDataValidation.duplicateSku();
         }

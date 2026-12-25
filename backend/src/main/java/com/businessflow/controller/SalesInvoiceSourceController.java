@@ -68,9 +68,8 @@ public class SalesInvoiceSourceController {
                     "Solo se puede facturar una venta confirmada con movimiento de stock registrado.");
         }
         BigDecimal total = order.getTotal();
-        double billingTotal = total == null ? 0 : total.doubleValue();
-        if (total == null || total.signum() <= 0 || !Double.isFinite(billingTotal)
-                || BigDecimal.valueOf(billingTotal).compareTo(total) != 0) {
+        if (total == null || total.signum() <= 0 || total.compareTo(new BigDecimal("999999999999999.9999")) > 0
+                || total.stripTrailingZeros().scale() > 4) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El monto confirmado no es facturable sin pérdida.");
         }
         return new Source(order.getId(), order.getStatus(), order.isInventoryApplied(), total, order.getCustomerId());

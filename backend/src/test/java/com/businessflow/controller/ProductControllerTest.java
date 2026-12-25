@@ -1,5 +1,6 @@
 package com.businessflow.controller;
 
+import java.math.BigDecimal;
 import com.businessflow.dto.ProductResponse;
 import com.businessflow.service.ProductService;
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,7 @@ class ProductControllerTest {
 
     @Test
     void shouldReturnProducts() throws Exception {
-        given(productService.listProducts()).willReturn(List.of(new ProductResponse(1L, "Monitor 24", "MON-24", 189990.0)));
+        given(productService.listProducts()).willReturn(List.of(new ProductResponse(1L, "Monitor 24", "MON-24", new BigDecimal("189990.0"))));
 
         mockMvc.perform(get("/api/products"))
                 .andExpect(status().isOk())
