@@ -222,6 +222,29 @@ class InvoiceServiceTest {
         assertEquals("Pendiente", invoice.getPaymentStatus());
     }
 
+    @Test
+    void receiptRecoveryRequiresPaidInvoiceAndMatchingRegisteredPaymentSnapshot() {
+        var invoice = existingInvoice("Pendiente");
+        when(invoiceRepository.findById(42L)).thenReturn(Optional.of(invoice));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.receiptSource(42L));
+
+        var event = new PaymentReceiptEvent(invoice);
+        when(paymentEvents.findById(42L)).thenReturn(Optional.of(event));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.receiptSource(42L));
+
+        invoice.setPaymentStatus("Pagada");
+        var source = invoiceService.receiptSource(42L);
+        assertEquals(42L, source.invoiceId());
+        assertEquals(7L, source.customerId());
+        assertEquals("CLP", source.currency());
+        assertEquals(1250.0, source.total());
+        assertEquals(event.getConfirmedAt(), source.confirmedAt());
+
+        invoice.setTotal(99.0);
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.receiptSource(42L));
+        verify(paymentEvents, never()).save(any());
+    }
+
     private InvoiceEntity existingInvoice(String paymentStatus) {
         var invoice = new InvoiceEntity(7L, "Cliente", "FAC-00042", "Pendiente", 1250.0, paymentStatus, "17/12/2026");
         org.springframework.test.util.ReflectionTestUtils.setField(invoice, "id", 42L);

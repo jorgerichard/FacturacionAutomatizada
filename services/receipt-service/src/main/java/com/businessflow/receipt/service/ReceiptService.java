@@ -2,7 +2,6 @@ package com.businessflow.receipt.service;
 
 import com.businessflow.receipt.model.Receipt;
 import com.businessflow.receipt.integration.BillingIntegrationClient;
-import com.businessflow.receipt.integration.CustomerIntegrationClient;
 import com.businessflow.receipt.integration.RabbitEventPublisher;
 import com.businessflow.receipt.repository.ReceiptRepository;
 import org.springframework.http.HttpStatus;
@@ -11,6 +10,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.persistence.EntityManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
+import com.businessflow.receipt.integration.BillingIntegrationClient.ReceiptSource;
+import java.util.Objects;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -21,60 +25,99 @@ import java.util.UUID;
 public class ReceiptService {
     private final ReceiptRepository receiptRepository;
     private final BillingIntegrationClient billingIntegrationClient;
-    private final CustomerIntegrationClient customerIntegrationClient;
     private final RabbitEventPublisher rabbitEventPublisher;
-    private final ReceiptEmailService receiptEmailService;
     private final EntityManager entityManager;
+    private final TransactionTemplate transactions;
 
     public ReceiptService(ReceiptRepository receiptRepository,
                           BillingIntegrationClient billingIntegrationClient,
-                          CustomerIntegrationClient customerIntegrationClient,
                           RabbitEventPublisher rabbitEventPublisher,
-                          ReceiptEmailService receiptEmailService,
-                          EntityManager entityManager) {
+                          EntityManager entityManager,
+                          PlatformTransactionManager transactionManager) {
         this.receiptRepository = receiptRepository;
         this.billingIntegrationClient = billingIntegrationClient;
-        this.customerIntegrationClient = customerIntegrationClient;
         this.rabbitEventPublisher = rabbitEventPublisher;
-        this.receiptEmailService = receiptEmailService;
         this.entityManager = entityManager;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    public Receipt create(Receipt receipt) {
-        receipt.setStatus("CREATED");
+    public record ManualRequest(String invoiceId, String customerId, Double amount, String currency) { }
 
-        boolean invoiceExists = billingIntegrationClient.validateInvoice(receipt.getInvoiceId());
-        if (!invoiceExists) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Factura no encontrada");
+    public Creation create(ManualRequest request) {
+        var source = billingIntegrationClient.requireReceiptSource(request.invoiceId());
+        // A manual request can recover a registered payment, never choose its identity or amount.
+        // Omitted fields are allowed; supplied fields must match the authoritative record.
+        if ((request.customerId() != null && !request.customerId().equals(source.customerId().toString()))
+                || (request.amount() != null && Double.compare(request.amount(), source.total()) != 0)
+                || (request.currency() != null && !source.currency().equals(request.currency()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El cliente, importe o moneda no coincide con el pago registrado.");
         }
-        receipt.setStatus("VALIDATED");
-
-        Receipt saved = receiptRepository.save(receipt);
-        rabbitEventPublisher.publishReceiptCreated(saved);
-        if (receiptEmailService.canSendAutomatically() && saved.getCustomerId() != null && !saved.getCustomerId().isBlank()) {
-            receiptEmailService.send(saved, customerIntegrationClient.findById(saved.getCustomerId()));
+        var receipt = canonicalReceipt(source.invoiceId(), source.invoiceNumber(), source.customerId(),
+                source.customerName(), source.total(), source.currency(), source.confirmedAt());
+        Creation result;
+        try {
+            result = transactions.execute(tx -> findOrInsert(receipt));
+        } catch (RuntimeException failure) {
+            // A simultaneous broker delivery or manual retry may have won the primary key.
+            // Only return the existing record if every canonical field matches; never overwrite it.
+            var existing = receiptRepository.findById(receipt.getId());
+            if (existing.isEmpty()) throw failure;
+            result = new Creation(requireMatching(existing.get(), receipt), false);
         }
-        return saved;
+        if (result.created()) rabbitEventPublisher.publishReceiptCreated(result.receipt());
+        return result;
     }
+
+    public record Creation(Receipt receipt, boolean created) { }
 
     @Transactional
     public void createFromPaymentEvent(long invoiceId, String invoiceNumber, long customerId,
                                        String customerName, double amount, String currency, Instant confirmedAt) {
+        var receipt = canonicalReceipt(invoiceId, invoiceNumber, customerId, customerName, amount, currency, confirmedAt);
+        try {
+            var result = findOrInsert(receipt);
+            if (result.created()) rabbitEventPublisher.publishReceiptCreated(result.receipt());
+        } catch (ResponseStatusException conflict) {
+            throw new AmqpRejectAndDontRequeueException("Existe una boleta incompatible; requiere conciliación.", conflict);
+        }
+    }
+
+    private Creation findOrInsert(Receipt receipt) {
+        var existing = receiptRepository.findById(receipt.getId());
+        if (existing.isPresent()) return new Creation(requireMatching(existing.get(), receipt), false);
+        // INSERT only; a simultaneous attempt cannot replace the winning row.
+        entityManager.persist(receipt);
+        entityManager.flush();
+        return new Creation(receipt, true);
+    }
+
+    private Receipt requireMatching(Receipt existing, Receipt expected) {
+        if (!Objects.equals(existing.getInvoiceId(), expected.getInvoiceId())
+                || !Objects.equals(existing.getCustomerId(), expected.getCustomerId())
+                || !Objects.equals(existing.getCustomerName(), expected.getCustomerName())
+                || Double.compare(existing.getAmount(), expected.getAmount()) != 0
+                || !Objects.equals(existing.getCurrency(), expected.getCurrency())
+                || !Objects.equals(existing.getStatus(), expected.getStatus())
+                || !Objects.equals(existing.getNotes(), expected.getNotes())
+                || existing.getCreatedAt() == null
+                || !existing.getCreatedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS)
+                        .equals(expected.getCreatedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Existe una boleta incompatible; requiere conciliación.");
+        }
+        return existing;
+    }
+
+    private Receipt canonicalReceipt(long invoiceId, String invoiceNumber, long customerId,
+                                     String customerName, double amount, String currency, Instant confirmedAt) {
         String receiptId = UUID.nameUUIDFromBytes(("businessflow:invoice-paid:" + invoiceId)
                 .getBytes(StandardCharsets.UTF_8)).toString();
-        if (receiptRepository.existsById(receiptId)) {
-            return;
-        }
         Receipt receipt = new Receipt(Long.toString(invoiceId), Long.toString(customerId), amount, currency,
                 "Comprobante interno de pago de factura " + invoiceNumber);
         receipt.setId(receiptId);
         receipt.setCustomerName(customerName);
         receipt.setCreatedAt(confirmedAt);
         receipt.setStatus("VALIDATED");
-        // Insert only: simultaneous redeliveries cannot overwrite the same receipt.
-        entityManager.persist(receipt);
-        entityManager.flush();
-        rabbitEventPublisher.publishReceiptCreated(receipt);
+        return receipt;
     }
 
     public List<Receipt> listAll() {
@@ -86,25 +129,12 @@ public class ReceiptService {
     }
 
     public Receipt update(String id, Receipt updated) {
-        Receipt existing = receiptRepository.findById(id).orElse(null);
-        if (existing == null) {
-            return null;
-        }
-        updated.setId(id);
-        updated.setCreatedAt(existing.getCreatedAt());
-        updated.setUpdatedAt(java.time.Instant.now());
-        Receipt saved = receiptRepository.save(updated);
-        rabbitEventPublisher.publishReceiptUpdated(saved);
-        return saved;
+        if (!receiptRepository.existsById(id)) return null;
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Las boletas emitidas e históricas no pueden modificarse; requieren conciliación.");
     }
 
     public boolean delete(String id) {
-        Receipt existing = receiptRepository.findById(id).orElse(null);
-        if (existing != null) {
-            receiptRepository.delete(existing);
-            rabbitEventPublisher.publishReceiptDeleted(id);
-            return true;
-        }
-        return false;
+        if (!receiptRepository.existsById(id)) return false;
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Las boletas emitidas e históricas no pueden eliminarse; requieren conciliación.");
     }
 }

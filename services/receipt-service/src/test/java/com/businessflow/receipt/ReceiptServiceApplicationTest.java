@@ -55,7 +55,9 @@ class ReceiptServiceApplicationTest {
 
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
-        when(billingIntegrationClient.validateInvoice("42")).thenReturn(true);
+        when(billingIntegrationClient.requireReceiptSource("42")).thenReturn(
+                new BillingIntegrationClient.ReceiptSource(42L, "FAC-00042", 7L, "Cliente QA",
+                        1250.50, "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
     }
 
     @Test
@@ -72,9 +74,9 @@ class ReceiptServiceApplicationTest {
 
         Map<String, Object> payload = Map.of(
                 "invoiceId", "42",
-                "customerId", "CUST-1",
+                "customerId", "7",
                 "amount", 1250.50,
-                "currency", "PEN",
+                "currency", "CLP",
                 "notes", "Prueba de integración"
         );
 
@@ -88,6 +90,31 @@ class ReceiptServiceApplicationTest {
         assertThat(createResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(createResponse.getBody()).containsKey("id");
         assertThat(createResponse.getBody().get("invoiceId")).isEqualTo("42");
+        assertThat(createResponse.getBody().get("customerId")).isEqualTo("7");
+        assertThat(createResponse.getBody().get("customerName")).isEqualTo("Cliente QA");
+        assertThat(createResponse.getBody().get("notes")).isEqualTo("Comprobante interno de pago de factura FAC-00042");
+
+        for (Map<String,Object> wrong : java.util.List.<Map<String,Object>>of(
+                Map.of("invoiceId","42","customerId","9"), Map.of("invoiceId","42","amount",0),
+                Map.of("invoiceId","42","amount",9999), Map.of("invoiceId","42","currency","PEN"))) {
+            assertThat(restTemplate.postForEntity("/api/receipts", wrong, Map.class).getStatusCode())
+                    .isEqualTo(HttpStatus.CONFLICT);
+        }
+        var repeated = restTemplate.postForEntity("/api/receipts", Map.of("invoiceId","42"), Map.class);
+        assertThat(repeated.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(repeated.getBody().get("id")).isEqualTo(createResponse.getBody().get("id"));
+        paidListener.handleInvoicePaid(Map.of("eventType","INVOICE_PAID","invoiceId",42,
+                "invoiceNumber","FAC-00042","customerId",7,"customerName","Cliente QA",
+                "total",1250.50,"currency","CLP","confirmedAt","2026-12-17T12:00:00Z"));
+        assertThat(receipts.findAll().stream().filter(r -> "42".equals(r.getInvoiceId()))).hasSize(1);
+        verify(rabbitEventPublisher).publishReceiptCreated(argThat(row -> "42".equals(row.getInvoiceId())));
+        String protectedPath = "/api/receipts/" + repeated.getBody().get("id");
+        assertThat(restTemplate.exchange(protectedPath, HttpMethod.PUT,
+                new HttpEntity<>(Map.of("invoiceId","42","amount",9999)), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(restTemplate.exchange(protectedPath, HttpMethod.DELETE, HttpEntity.EMPTY, Void.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        verifyNoInteractions(receiptEmailService);
 
         ResponseEntity<Receipt[]> listResponse = restTemplate.getForEntity("/api/receipts", Receipt[].class);
         assertThat(listResponse.getStatusCode()).isEqualTo(HttpStatus.OK);

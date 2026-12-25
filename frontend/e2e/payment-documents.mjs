@@ -1001,6 +1001,42 @@ try {
   assert.equal((await captured()).length, 2, 'A denied request must not create a message');
   console.log('Verified: operator downloads PDF, has no send button and cannot preview or confirm email');
   if (navigationSmoke) {
+    const recovery = await api('/invoices', { method: 'POST', token,
+      data: { customerId: invoice.customerId, total: 1700 } });
+    const recoveryBody = { invoiceId: String(recovery.id) };
+    assert.equal((await attempt('/receipts', token, recoveryBody)).status, 409);
+    assert.equal((await attempt('/receipts', undefined, recoveryBody)).status, 401);
+    assert.equal((await attempt('/receipts', operatorToken, recoveryBody)).status, 403);
+    await api('/invoices/' + recovery.id + '/payment-status', { method: 'PUT', token,
+      data: { paymentStatus: 'Pagada' } });
+    for (const bad of [
+      { customerId: '999999999' }, { amount: 0 }, { amount: 1701 }, { currency: 'PEN' }
+    ]) assert.equal((await attempt('/receipts', token, { ...recoveryBody, ...bad })).status, 409);
+    const recoveries = await Promise.all(Array.from({ length: 4 }, () => attempt('/receipts', token, recoveryBody)));
+    assert.ok(recoveries.every(r => r.status === 200 || r.status === 201));
+    const recovered = await Promise.all(recoveries.map(r => r.json()));
+    assert.equal(new Set(recovered.map(r => r.id)).size, 1);
+    assert.ok(recovered.every(r => String(r.invoiceId) === String(recovery.id)
+        && String(r.customerId) === String(invoice.customerId)
+        && r.amount === 1700 && r.currency === 'CLP' && r.status === 'VALIDATED'));
+    const recoveredId = recovered[0].id;
+    const directMutation = (method, data) => fetch('http://127.0.0.1:8080/api/receipts/' + recoveredId,
+       { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+         body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(8000) });
+    assert.equal((await directMutation('PUT', { amount: 99999, customerId: '999' })).status, 409);
+    assert.equal((await directMutation('DELETE')).status, 409);
+    assert.equal((await api('/receipts', { token })).filter(r => String(r.invoiceId) === String(recovery.id)).length, 1);
+    assert.equal((await captured()).length, 2, 'Receipt recovery must never auto-send email');
+    // Browser recovery of the original, independently generated automatic receipt.
+    await nav.getByRole('button',{ name: /Boletas/ }).click();
+    await page.getByRole('combobox', {name:'Factura pagada para recuperar boleta'}).selectOption(String(invoice.id));
+    const [manualResponse] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/receipts') && r.request().method() === 'POST'),
+      page.getByRole('button', { name:'Recuperar boleta', exact:true }).click()
+    ]);
+    assert.equal(manualResponse.status(),200);
+    assert.equal((await manualResponse.json()).id, receipt.id);
+    console.log('QA_RECEIPT_CANONICAL PASS unpaid and mismatched requests rejected, one receipt across manual and automatic delivery, immutable, no automatic email, UI recovery');
     await verifyInventoryMovement(browser, token);
     const motionBody = { sku: smokeFixtures.stockSku, type: 'IN', quantity: 2 };
     assert.equal((await attempt('/inventory/movements', undefined, motionBody)).status, 401);

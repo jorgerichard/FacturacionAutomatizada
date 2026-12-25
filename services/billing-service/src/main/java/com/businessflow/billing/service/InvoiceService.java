@@ -79,6 +79,25 @@ public class InvoiceService {
         return toResponse(entity, paymentReceiptEvents.existsById(id));
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReceiptSource receiptSource(Long id) {
+        var invoice = findById(id);
+        var payment = paymentReceiptEvents.findById(id).orElseThrow(() -> new SourceRejected(
+                HttpStatus.CONFLICT, "La factura no tiene un pago registrado."));
+        if (!"Pagada".equals(invoice.getPaymentStatus()) || !matchesPayment(invoice, payment)
+                || payment.getConfirmedAt() == null || payment.getCustomerId() == null || payment.getCustomerId() <= 0
+                || payment.getInvoiceNumber() == null || payment.getInvoiceNumber().isBlank()
+                || payment.getCustomerName() == null || payment.getCustomerName().isBlank()
+                || payment.getTotal() == null || !Double.isFinite(payment.getTotal()) || payment.getTotal() <= 0) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "El pago requiere conciliación antes de recuperar la boleta.");
+        }
+        return new ReceiptSource(invoice.getId(), payment.getInvoiceNumber(), payment.getCustomerId(),
+                payment.getCustomerName(), payment.getTotal(), "CLP", payment.getConfirmedAt());
+    }
+
+    public record ReceiptSource(Long invoiceId, String invoiceNumber, Long customerId,
+                                String customerName, Double total, String currency, Instant confirmedAt) { }
+
     @Transactional
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
         validateInvoice(request);

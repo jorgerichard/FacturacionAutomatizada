@@ -66,7 +66,7 @@ function App() {
   const [orderForm, setOrderForm] = useState(initialOrder);
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
-  const [receiptForm, setReceiptForm] = useState({ invoiceId: '', customerId: '', amount: '0', currency: 'PEN', notes: '' });
+  const [receiptForm, setReceiptForm] = useState({ invoiceId: '' });
   const [receipts, setReceipts] = useState([]);
   const [orders, setOrders] = useState([]);
   const ordersRevision = useRef(0);
@@ -784,21 +784,18 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           invoiceId: receiptForm.invoiceId,
-          customerId: receiptForm.customerId,
-          amount: Number(receiptForm.amount),
-          currency: receiptForm.currency,
-          notes: receiptForm.notes,
         }),
       });
 
       if (response?.ok) {
         const created = await response.json();
-        setReceipts((current) => [created, ...current]);
-        setReceiptForm({ invoiceId: '', customerId: '', amount: '0', currency: 'PEN', notes: '' });
-        setFeedback(`Boleta creada: ${created.id}`);
+        setReceipts((current) => [created, ...current.filter(row => row.id !== created.id)]);
+        setReceiptForm({ invoiceId: '' });
+        setFeedback(`Boleta recuperada: ${created.id}`);
         setActiveView('receipts');
       } else if (response) {
-        setStatusError('No fue posible crear la boleta. Verifica tus permisos.');
+        const details = await response.json().catch(() => null);
+        setStatusError(details?.message || 'No fue posible recuperar la boleta: comprueba que la factura tenga un pago registrado.');
       }
     } catch (error) {
       handleApiError(error);
@@ -1831,15 +1828,17 @@ function App() {
               <>
                 <form onSubmit={handleCreateReceipt} style={{ display: 'grid', gap: '0.8rem', border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '14px', padding: '1rem', background: '#111827', marginBottom: '1rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <h2 style={{ margin: 0, color: '#f8fafc' }}>Registrar boleta</h2>
+                    <h2 style={{ margin: 0, color: '#f8fafc' }}>Recuperar boleta de pago</h2>
                     {!isAdmin && <span style={{ color: '#7c3aed', fontWeight: 700 }}>Solo administradores</span>}
                   </div>
-                  <input disabled={!isAdmin} value={receiptForm.invoiceId} onChange={(event) => setReceiptForm({ ...receiptForm, invoiceId: event.target.value })} placeholder="ID de factura" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} value={receiptForm.customerId} onChange={(event) => setReceiptForm({ ...receiptForm, customerId: event.target.value })} placeholder="ID de cliente" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} type="number" min="0" value={receiptForm.amount} onChange={(event) => setReceiptForm({ ...receiptForm, amount: event.target.value })} placeholder="Monto" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} value={receiptForm.currency} onChange={(event) => setReceiptForm({ ...receiptForm, currency: event.target.value })} placeholder="Moneda" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <input disabled={!isAdmin} value={receiptForm.notes} onChange={(event) => setReceiptForm({ ...receiptForm, notes: event.target.value })} placeholder="Notas" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <button disabled={!isAdmin} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin ? 'pointer' : 'not-allowed' }}>Crear boleta</button>
+                  <p style={{ color: '#94a3b8', margin: 0 }}>Las boletas se generan automáticamente al registrar el pago. Si hace falta recuperarla, selecciona la factura pagada; el cliente, monto y moneda se obtienen del pago registrado.</p>
+                  <select aria-label="Factura pagada para recuperar boleta" disabled={!isAdmin} required value={receiptForm.invoiceId} onChange={(event) => setReceiptForm({ invoiceId: event.target.value })} style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }}>
+                    <option value="">Selecciona la factura pagada</option>
+                    {invoices.filter(invoice => invoice.paymentStatus === 'Pagada' && invoice.paymentRegistered).map(invoice => (
+                      <option key={invoice.id} value={invoice.id}>{invoice.number} · {invoice.customerName}</option>
+                    ))}
+                  </select>
+                  <button disabled={!isAdmin || !receiptForm.invoiceId} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin && receiptForm.invoiceId ? '#0f766e' : '#94a3b8', color: 'white', fontWeight: 700 }}>Recuperar boleta</button>
                 </form>
 
                 <section style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '16px', overflow: 'hidden', background: '#111827', boxShadow: '0 18px 45px rgba(15, 23, 42, 0.16)' }}>

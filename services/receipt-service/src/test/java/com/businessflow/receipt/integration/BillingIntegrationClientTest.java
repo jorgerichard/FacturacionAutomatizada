@@ -11,9 +11,7 @@ import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -34,40 +32,46 @@ class BillingIntegrationClientTest {
     }
 
     @Test
-    void checksInvoiceByIdInsteadOfCheckingBillingHealth() {
-        server.expect(requestTo(BILLING_URL + "/api/invoices/42"))
+    void readsOnlyCanonicalPaidInvoiceSource() {
+        server.expect(requestTo(BILLING_URL + "/api/invoices/42/receipt-source"))
                 .andExpect(method(HttpMethod.GET))
-                .andRespond(withSuccess("{\"id\":42}", MediaType.APPLICATION_JSON));
-
-        assertTrue(client.validateInvoice("42"));
+                .andRespond(withSuccess("""
+                        {"invoiceId":42,"invoiceNumber":"FAC-00042","customerId":7,"customerName":"Cliente",
+                         "total":1250.5,"currency":"CLP","confirmedAt":"2026-12-17T12:00:00Z"}
+                        """, MediaType.APPLICATION_JSON));
+        var source = client.requireReceiptSource("42");
+        assertEquals(7L, source.customerId());
+        assertEquals(1250.5, source.total());
         server.verify();
     }
 
     @Test
-    void reportsMissingInvoiceWithoutCreatingReceipt() {
-        server.expect(requestTo(BILLING_URL + "/api/invoices/42"))
+    void reportsMissingAndUnpaidInvoicesWithoutCreatingReceipt() {
+        server.expect(requestTo(BILLING_URL + "/api/invoices/42/receipt-source"))
                 .andRespond(withStatus(HttpStatus.NOT_FOUND));
-
-        assertFalse(client.validateInvoice("42"));
+        server.expect(requestTo(BILLING_URL + "/api/invoices/43/receipt-source"))
+                .andRespond(withStatus(HttpStatus.CONFLICT));
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> client.requireReceiptSource("42")).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> client.requireReceiptSource("43")).getStatusCode());
         server.verify();
     }
 
     @Test
-    void preservesBillingUnavailableStatusAndRejectsNonNumericIds() {
-        server.expect(requestTo(BILLING_URL + "/api/invoices/42"))
+    void preservesUnavailableStatusAndRejectsInvalidResponseAndIds() {
+        server.expect(requestTo(BILLING_URL + "/api/invoices/42/receipt-source"))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
-
-        ResponseStatusException unavailable = assertThrows(
-                ResponseStatusException.class,
-                () -> client.validateInvoice("42")
-        );
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getStatusCode());
-
-        ResponseStatusException invalidId = assertThrows(
-                ResponseStatusException.class,
-                () -> client.validateInvoice("FAC-00042")
-        );
-        assertEquals(HttpStatus.BAD_REQUEST, invalidId.getStatusCode());
+        server.expect(requestTo(BILLING_URL + "/api/invoices/43/receipt-source"))
+                .andRespond(withSuccess("{\"invoiceId\":42}", MediaType.APPLICATION_JSON));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(ResponseStatusException.class,
+                () -> client.requireReceiptSource("42")).getStatusCode());
+        assertEquals(HttpStatus.BAD_GATEWAY, assertThrows(ResponseStatusException.class,
+                () -> client.requireReceiptSource("43")).getStatusCode());
+        for (String invalidId : new String[]{"FAC-00042","0","-1"}) {
+            assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                    () -> client.requireReceiptSource(invalidId)).getStatusCode());
+        }
         server.verify();
     }
 }
