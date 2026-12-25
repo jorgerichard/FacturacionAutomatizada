@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 
 @Entity
 @Table(name = "billing_payment_receipt_outbox")
@@ -16,7 +17,8 @@ public class PaymentReceiptEvent {
     private String invoiceNumber;
     private Long customerId;
     private String customerName;
-    private Double total;
+    @Column(precision = 19, scale = 4, nullable = false)
+    private BigDecimal total;
     private Instant confirmedAt;
     private Instant publishedAt;
 
@@ -36,7 +38,7 @@ public class PaymentReceiptEvent {
     public String getInvoiceNumber() { return invoiceNumber; }
     public Long getCustomerId() { return customerId; }
     public String getCustomerName() { return customerName; }
-    public Double getTotal() { return total; }
+    public BigDecimal getTotal() { return total; }
     public Instant getConfirmedAt() { return confirmedAt; }
     public void markPublished() { this.publishedAt = Instant.now(); }
 }

@@ -409,7 +409,7 @@ def main():
     assert sql("receipt_db", f"SELECT COUNT(*) FROM receipt_entity WHERE invoice_id='{precise_id}';") == "1"
     legacy_money = new_invoice(registered, 100)
     legacy_money_id = int(legacy_money["id"])
-    sql("billing_db", f"UPDATE billing_invoices SET total=0.00001 WHERE id={legacy_money_id};")
+    sql("billing_db", f"UPDATE billing_invoices SET total=0.0000 WHERE id={legacy_money_id};")
     request(f"/invoices/{legacy_money_id}/payment-status", "PUT", {"paymentStatus":"Pagada"}, admin, (400,))
     assert sql("billing_db", f"SELECT COUNT(*) FROM billing_payment_receipt_outbox WHERE invoice_id={legacy_money_id};") == "0"
     assert request(f"/invoices/{legacy_money_id}", token=admin)[1]["paymentStatus"] == "Pendiente"
@@ -438,7 +438,9 @@ def main():
             assert {r["amountExact"] for r in report["rows"]} == {"999999999999999", "0.9999"}
     dashboard = request("/dashboard", token=admin, parse_decimal=True)[1]
     assert Decimal(dashboard["collectedThisMonthExact"]) == dashboard["collectedThisMonth"] == baseline + total_exact
+    assert sql("billing_db", "SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA='billing_db' AND TABLE_NAME IN ('billing_invoices','billing_payment_receipt_outbox') AND COLUMN_NAME='total' AND DATA_TYPE='decimal' AND NUMERIC_PRECISION=19 AND NUMERIC_SCALE=4;") == "2"
     print("QA_MONEY_REPORT_API PASS exact decimal rows, aggregate and current-month collection through gateway and BFF")
+    print("QA_BILLING_DECIMAL_RUNTIME PASS both billing amount columns DECIMAL(19,4), runtime API and outbox reconciled")
 
 
 

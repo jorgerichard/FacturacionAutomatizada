@@ -78,7 +78,7 @@ class InvoiceServiceTest {
         assertEquals(true, result.created());
         assertEquals(18L, result.invoice().saleOrderId());
         assertEquals(7L, result.invoice().customerId());
-        assertEquals(24.5678, result.invoice().total());
+        assertEquals(0, new BigDecimal("24.5678").compareTo(result.invoice().total()));
         assertEquals("Pendiente", result.invoice().paymentStatus());
         verifyNoInteractions(eventPublisher, paymentEvents);
     }
@@ -134,7 +134,7 @@ class InvoiceServiceTest {
         verify(paymentEvents).save(event.capture());
         assertEquals(7L, event.getValue().getCustomerId());
         assertEquals("FAC-00042", event.getValue().getInvoiceNumber());
-        assertEquals(1250.0, event.getValue().getTotal());
+        assertEquals(0, new BigDecimal("1250.0").compareTo(event.getValue().getTotal()));
         when(paymentEvents.findById(42L)).thenReturn(Optional.of(event.getValue()));
         assertEquals(true, invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")).paymentRegistered());
         verify(paymentEvents).save(any());
@@ -195,7 +195,7 @@ class InvoiceServiceTest {
             assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
                     () -> invoiceService.updateInvoiceStatus(42L, new InvoiceStatusUpdateRequest("Anulada")));
             assertEquals(7L, invoice.getCustomerId());
-            assertEquals(1250.0, invoice.getTotal());
+            assertEquals(0, new BigDecimal("1250.0").compareTo(invoice.getTotal()));
         }
         verify(invoiceRepository, never()).delete(any());
         verify(paymentEvents, never()).save(any());
@@ -213,7 +213,7 @@ class InvoiceServiceTest {
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.deleteInvoice(42L));
 
         var event = new PaymentReceiptEvent(invoice);
-        invoice.setTotal(1500.0);
+        invoice.setTotal(new BigDecimal("1500.0"));
         invoice.setPaymentStatus("Pendiente");
         when(paymentEvents.findById(42L)).thenReturn(Optional.of(event));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
@@ -237,10 +237,10 @@ class InvoiceServiceTest {
         assertEquals(42L, source.invoiceId());
         assertEquals(7L, source.customerId());
         assertEquals("CLP", source.currency());
-        assertEquals(1250.0, source.total());
+        assertEquals(0, new BigDecimal("1250.0").compareTo(source.total()));
         assertEquals(event.getConfirmedAt(), source.confirmedAt());
 
-        invoice.setTotal(99.0);
+        invoice.setTotal(new BigDecimal("99.0"));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.receiptSource(42L));
         verify(paymentEvents, never()).save(any());
     }
@@ -256,7 +256,7 @@ class InvoiceServiceTest {
     }
 
     private InvoiceEntity existingInvoice(String paymentStatus) {
-        var invoice = new InvoiceEntity(7L, "Cliente", "FAC-00042", "Pendiente", 1250.0, paymentStatus, "17/12/2026");
+        var invoice = new InvoiceEntity(7L, "Cliente", "FAC-00042", "Pendiente", new BigDecimal("1250.0"), paymentStatus, "17/12/2026");
         org.springframework.test.util.ReflectionTestUtils.setField(invoice, "id", 42L);
         return invoice;
     }

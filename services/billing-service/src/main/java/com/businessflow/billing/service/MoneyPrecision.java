@@ -3,9 +3,9 @@ package com.businessflow.billing.service;
 import java.math.BigDecimal;
 
 /**
- * Transitional guard while historical billing totals still use DOUBLE.
+ * Transitional guard while Receipt still uses DOUBLE.
  * Match the DECIMAL(19,4) domain of confirmed sales and reject, never round,
- * values that cannot survive a conversion to the current persisted type.
+ * values that cannot survive the current downstream receipt contract.
  */
 final class MoneyPrecision {
     private static final BigDecimal MAX = new BigDecimal("999999999999999.9999");
@@ -22,7 +22,7 @@ final class MoneyPrecision {
                 && BigDecimal.valueOf(legacy).compareTo(value) == 0;
     }
 
-    static boolean isStoredAmountValid(Double value) {
-        return value != null && Double.isFinite(value) && isRepresentable(BigDecimal.valueOf(value));
+    static boolean isStoredAmountValid(BigDecimal value) {
+        return isRepresentable(value);
     }
 }

@@ -15,7 +15,7 @@ class MoneyPrecisionTest {
             assertFalse(MoneyPrecision.isRepresentable(new BigDecimal(value)), value);
         }
         assertFalse(MoneyPrecision.isRepresentable(null));
-        assertFalse(MoneyPrecision.isStoredAmountValid(Double.NaN));
-        assertFalse(MoneyPrecision.isStoredAmountValid(0.00001));
+        assertFalse(MoneyPrecision.isStoredAmountValid(null));
+        assertFalse(MoneyPrecision.isStoredAmountValid(new BigDecimal("0.00001")));
     }
 }

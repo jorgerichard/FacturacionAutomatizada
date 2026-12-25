@@ -69,7 +69,7 @@ public class InvoiceService {
         var bounds = CollectionsCalendar.month(Instant.now());
         // Use the amount captured by the first explicit payment, not the editable invoice total.
         BigDecimal total = paymentReceiptEvents.findCollectedTotals(bounds.from(), bounds.until())
-                .stream().map(BigDecimal::valueOf).reduce(BigDecimal.ZERO, BigDecimal::add);
+                .stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         return new CollectionsSummary(total, invoiceRepository.countPaidWithoutRegisteredDate());
     }
 
@@ -96,13 +96,13 @@ public class InvoiceService {
     }
 
     public record ReceiptSource(Long invoiceId, String invoiceNumber, Long customerId,
-                                String customerName, Double total, String currency, Instant confirmedAt) { }
+                                String customerName, BigDecimal total, String currency, Instant confirmedAt) { }
 
     @Transactional
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
         validateInvoice(request);
         CustomerIntegrationClient.Customer customer = requireActiveCustomer(customerIntegrationClient.findById(request.customerId()));
-        InvoiceEntity saved = savePendingInvoice(customer, request.total().doubleValue(), lockInvoiceSequence(), null);
+        InvoiceEntity saved = savePendingInvoice(customer, request.total(), lockInvoiceSequence(), null);
         invoiceEventPublisher.publishInvoiceCreated(saved);
         return toResponse(saved);
     }
@@ -120,7 +120,7 @@ public class InvoiceService {
         var available = invoiceRepository.findBySaleOrderId(saleId);
         if (available.isPresent()) return reuseSaleInvoice(available.get(), customerId);
 
-        double total = sale.total().doubleValue();
+        BigDecimal total = sale.total();
         if (!MoneyPrecision.isRepresentable(sale.total())) {
             throw new SourceRejected(HttpStatus.CONFLICT, "El total confirmado no puede representarse sin pérdida en Facturación.");
         }
@@ -153,7 +153,7 @@ public class InvoiceService {
                 .orElseThrow(() -> new IllegalStateException("La secuencia de facturas no está inicializada"));
     }
 
-    private InvoiceEntity savePendingInvoice(CustomerIntegrationClient.Customer customer, Double total,
+    private InvoiceEntity savePendingInvoice(CustomerIntegrationClient.Customer customer, BigDecimal total,
                                              InvoiceSequenceEntity sequence, Long saleId) {
         long nextNumber = sequence.getNextValue();
         sequence.setNextValue(nextNumber + 1);
@@ -178,7 +178,7 @@ public class InvoiceService {
         CustomerIntegrationClient.Customer customer = requireActiveCustomer(customerIntegrationClient.findById(request.customerId()));
         entity.setCustomerId(customer.id());
         entity.setCustomerName(customer.name());
-        entity.setTotal(request.total().doubleValue());
+        entity.setTotal(request.total());
         entity.setDueDate(CollectionsCalendar.day(Instant.now()).plusDays(15).format(CollectionsCalendar.DUE_FORMAT));
         return toResponse(invoiceRepository.save(entity));
     }
@@ -237,7 +237,8 @@ public class InvoiceService {
         return Objects.equals(invoice.getNumber(), event.getInvoiceNumber())
                 && Objects.equals(invoice.getCustomerId(), event.getCustomerId())
                 && Objects.equals(invoice.getCustomerName(), event.getCustomerName())
-                && Objects.equals(invoice.getTotal(), event.getTotal());
+                && invoice.getTotal() != null && event.getTotal() != null
+                && invoice.getTotal().compareTo(event.getTotal()) == 0;
     }
 
     private InvoiceEntity lockInvoice(Long id) {

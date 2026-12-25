@@ -83,8 +83,8 @@ public class InvoiceReportService {
         if (size > MAX_ROWS) throw new IllegalArgumentException("Más de 20.000 documentos en el intervalo. Acota fechas o cliente.");
     }
 
-    private static BigDecimal validAmount(Double value) {
-        return value != null && Double.isFinite(value) && value > 0 ? BigDecimal.valueOf(value) : null;
+    private static BigDecimal validAmount(BigDecimal value) {
+        return value != null && value.signum() > 0 ? value : null;
     }
 
     public record Row(Long invoiceId, String number, Long customerId, String customerName, String date,

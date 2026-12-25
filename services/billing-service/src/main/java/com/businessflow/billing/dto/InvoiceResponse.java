@@ -9,7 +9,7 @@ public record InvoiceResponse(
         String customerName,
         String number,
         String status,
-        Double total,
+        BigDecimal total,
         String paymentStatus,
         String dueDate,
         Long saleOrderId,
@@ -18,6 +18,6 @@ public record InvoiceResponse(
 ) {
     @JsonProperty("totalExact")
     public String totalExact() {
-        return total == null || !Double.isFinite(total) ? null : BigDecimal.valueOf(total).stripTrailingZeros().toPlainString();
+        return total == null ? null : total.stripTrailingZeros().toPlainString();
     }
 }

@@ -52,7 +52,7 @@ class PaymentReceiptOutboxPublisherTest {
     }
 
     private PaymentReceiptEvent pendingEvent() {
-        var invoice = new InvoiceEntity(7L, "Cliente", "FAC-00042", "Pendiente", 1000.0, "Pagada", "17/12/2026");
+        var invoice = new InvoiceEntity(7L, "Cliente", "FAC-00042", "Pendiente", new java.math.BigDecimal("1000.0"), "Pagada", "17/12/2026");
         ReflectionTestUtils.setField(invoice, "id", 42L);
         var event = new PaymentReceiptEvent(invoice);
         when(events.findTop10ByPublishedAtIsNullOrderByInvoiceIdAsc()).thenReturn(List.of(event));

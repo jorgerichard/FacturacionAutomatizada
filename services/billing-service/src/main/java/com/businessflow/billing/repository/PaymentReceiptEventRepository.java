@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
 
@@ -16,7 +17,7 @@ public interface PaymentReceiptEventRepository extends JpaRepository<PaymentRece
               and exists (select invoice.id from InvoiceEntity invoice
                           where invoice.id = event.invoiceId and invoice.paymentStatus = 'Pagada')
             """)
-    List<Double> findCollectedTotals(@Param("from") Instant from, @Param("until") Instant until);
+    List<BigDecimal> findCollectedTotals(@Param("from") Instant from, @Param("until") Instant until);
 
     @Query("""
             select e from PaymentReceiptEvent e
