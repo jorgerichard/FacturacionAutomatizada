@@ -39,7 +39,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: a708ec7bea35855bfe6913c1b779f8a2b6077c2a
+          ref: 4c41a758b70bac1c0b86211997c5b218cd9800d6
           path: qafullrestore-candidate
           persist-credentials: false
 
@@ -70,6 +70,6 @@ jobs:
             tail -100 "$RUNNER_TEMP/full-recovery.log"
             exit "$status"
           fi
-          for marker in MAIL_HISTORY_SOURCE COLD_BACKUP BROKERS_RESTORED H2_HISTORY END_TO_END; do
+          for marker in SMTP_UNCONFIRMED_SOURCE MAIL_HISTORY_SOURCE COLD_BACKUP BROKERS_RESTORED H2_HISTORY SMTP_UNCONFIRMED_RESTORED END_TO_END; do
             grep -F "QA_FULL_RESTORE $marker PASS" "$RUNNER_TEMP/full-recovery.log"
           done

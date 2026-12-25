@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-CANDIDATE = "a708ec7bea35855bfe6913c1b779f8a2b6077c2a"
+CANDIDATE = "4c41a758b70bac1c0b86211997c5b218cd9800d6"
 SCHEMAS = ("businessflow", "auth_db", "customer_db", "billing_db", "receipt_db")
 HOSTED_REPO = "jorgerichard/FacturacionAutomatizada"
 BRANCH = "refs/heads/feature/payment-receipt-flow"
@@ -434,6 +434,21 @@ def send_to_sink(lab,kind,identifier):
     require(len(history)==1 and history[0]["state"]=="SMTP_ACCEPTED","History not persisted")
     return history
 
+def send_without_smtp(lab,kind,identifier,prior_history):
+    path=f"/document-emails/{kind}/{identifier}"
+    preview=lab.api(path+"/preview","POST")
+    require(preview["recipient"]==MAILBOX,"Recipient not the isolated fixture")
+    body={"previewId":preview["previewId"]}
+    error=lab.api("/document-emails/send","POST",body,allowed=(502,))
+    require(error.get("message")=="SMTP no confirmó el envío","Unexpected SMTP failure response")
+    history=lab.api(path+"/history")
+    require(len(history)==2 and history[0]["state"]=="SMTP_UNCONFIRMED"
+            and history[0]["startedAt"] and history[0]["finishedAt"]
+            and history[1:]==prior_history,"SMTP uncertainty or prior history not persisted")
+    lab.api("/document-emails/send","POST",body,allowed=(409,))
+    require(lab.api(path+"/history")==history,"Duplicate confirmation created another attempt")
+    return history,preview["previewId"]
+
 def main():
     require(len(sys.argv)==2,"Supply the pinned candidate checkout")
     root=str(Path(sys.argv[1]).resolve())
@@ -474,10 +489,17 @@ def main():
                 rid=str(receipt["id"])
                 histories={"invoice":send_to_sink(source,"factura",iid),"receipt":send_to_sink(source,"boleta",rid)}
                 wait_for("Two messages in isolated Mailpit",lambda: len(inbox(source))==2)
+                source.run("stop","mailpit")
+                require("mailpit" not in source.read("ps","--services","--filter","status=running").splitlines(),
+                        "SMTP fixture still running")
+                histories["invoice"],failed_invoice_preview=send_without_smtp(source,"factura",iid,histories["invoice"])
+                histories["receipt"],failed_receipt_preview=send_without_smtp(source,"boleta",rid,histories["receipt"])
+                failed_previews=(failed_invoice_preview,failed_receipt_preview)
+                print("QA_FULL_RESTORE SMTP_UNCONFIRMED_SOURCE PASS invoice_and_receipt_502=true attempts=2 prior_accepted_preserved=true replay_409=true",flush=True)
                 preview=source.api(f"/document-emails/factura/{iid}/preview","POST")
                 require(preview["recipient"]==MAILBOX,"Unexpected preview recipient")
                 old_preview=preview["previewId"]
-                print("QA_FULL_RESTORE MAIL_HISTORY_SOURCE PASS two_manual_messages_to_mailpit=2 history_records=2 unused_preview=true",flush=True)
+                print("QA_FULL_RESTORE MAIL_HISTORY_SOURCE PASS two_manual_messages_to_mailpit=2 history_records=4 unused_preview=true",flush=True)
                 source.run("stop","receipt-service")
                 second=source.api(f"/invoices/from-sale/{sales[1]}","POST",{"customerId":cid})
                 second_id=int(second["id"])
@@ -523,11 +545,16 @@ def main():
                 require(kafka_state(restored)==state and sales_records(restored,state)==records,"Kafka duplicate sale after restart")
                 require(restored.api(f"/document-emails/factura/{iid}/history")==histories["invoice"],"Invoice H2 mail history changed")
                 require(restored.api(f"/document-emails/boleta/{rid}/history")==histories["receipt"],"Receipt H2 mail history changed")
-                restored.api("/document-emails/send","POST",{"previewId":old_preview},allowed=(409,))
+                for preview_id in (old_preview,*failed_previews):
+                    restored.api("/document-emails/send","POST",{"previewId":preview_id},allowed=(409,))
                 wait_for("No automatic emails after restore",lambda: inbox(restored)==[])
-                time.sleep(3)
-                require(inbox(restored)==[] and restored.api(f"/document-emails/factura/{iid}/history")==histories["invoice"],"Restore sent or changed mail")
-                print("QA_FULL_RESTORE H2_HISTORY PASS two_exact_histories_restored=true old_preview_rejected=true zero_new_mail=true",flush=True)
+                time.sleep(5)
+                require(inbox(restored)==[]
+                        and restored.api(f"/document-emails/factura/{iid}/history")==histories["invoice"]
+                        and restored.api(f"/document-emails/boleta/{rid}/history")==histories["receipt"],
+                        "Restore sent or changed mail")
+                print("QA_FULL_RESTORE H2_HISTORY PASS four_exact_records_restored=true old_preview_rejected=true zero_new_mail=true",flush=True)
+                print("QA_FULL_RESTORE SMTP_UNCONFIRMED_RESTORED PASS two_uncertain_attempts_preserved=true failed_previews_rejected=true zero_automatic_retry=true",flush=True)
                 print("QA_FULL_RESTORE END_TO_END PASS MySQL_exact=true rabbit_pending_recovered_once=true kafka_no_duplicate=true stock=5 receipt_count=2",flush=True)
             finally:
                 close_upon_failure(restored)
