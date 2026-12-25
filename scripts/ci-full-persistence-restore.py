@@ -111,7 +111,7 @@ class Lab:
         services["bff-service"]["environment"].update({
             "BUSINESSFLOW_DOCUMENT_MAIL_ENABLED": "true",
             "BUSINESSFLOW_DOCUMENT_MAIL_HISTORY_URL": "jdbc:h2:file:/var/lib/businessflow/document-mail-history",
-            "BUSINESSFLOW_DOCUMENT_MAIL_HOST": "mailpit",
+            "BUSINESSFLOW_DOCUMENT_MAIL_HOST": "127.0.0.1",
             "BUSINESSFLOW_DOCUMENT_MAIL_PORT": "1025",
             "BUSINESSFLOW_DOCUMENT_MAIL_FROM": "restore-fixture@example.test",
             "BUSINESSFLOW_DOCUMENT_MAIL_USERNAME": "",
@@ -120,8 +120,8 @@ class Lab:
             "BUSINESSFLOW_DOCUMENT_MAIL_REQUIRED_TEST_RECIPIENT": MAILBOX,
         })
         services["mailpit"] = {"image": "axllent/mailpit:v1.35.1",
-                               "networks":{"default":None}, "environment":{"MP_MAX_MESSAGES":"10"}}
-        services["bff-service"]["depends_on"]["mailpit"]={"condition":"service_started"}
+                               "network_mode":"service:bff-service", "environment":{"MP_MAX_MESSAGES":"10"},
+                               "depends_on":{"bff-service":{"condition":"service_started"}}}
         require(volumes == allowed_volumes, "Expected exactly four persistent named volumes")
         services["receipt-service"]["environment"]["RECEIPT_MAIL_LEGACY_AUTO_ENABLED"] = "false"
         self.spec = Path(temp) / (self.name + ".json")
@@ -182,7 +182,7 @@ class Lab:
     def start(self, build):
         if build:
             self.run("--parallel", "2", "build")
-        self.run("up", "-d", "--no-build", "bff-service")
+        self.run("up", "-d", "--no-build", "bff-service", "mailpit")
         self.token = wait_for(f"{self.phase} BFF login", lambda: self.api("/auth/login", "POST", {
             "username": os.environ["BUSINESSFLOW_SEED_ADMIN_USERNAME"],
             "password": os.environ["BUSINESSFLOW_SEED_ADMIN_PASSWORD"],
@@ -231,6 +231,9 @@ class Lab:
                 self.run("down", "-v")
 
 def close_upon_failure(lab):
+    if sys.exc_info()[0] is not None and lab.created:
+        sp.run(lab.compose + ["ps", "-a"], env=lab.env, check=False)
+        sp.run(lab.compose + ["logs", "--tail=25", "bff-service", "rabbitmq", "kafka", "receipt-service"], env=lab.env, check=False)
     try:
         lab.close()
     except (sp.SubprocessError, RuntimeError):
@@ -416,7 +419,7 @@ def queue_state(lab):
     return (int(target[0][2]),int(target[0][3]))
 
 def inbox(lab):
-    payload=lab.read("exec","-T","bff-service","curl","-fsS","--max-time","10","http://mailpit:8025/api/v1/messages")
+    payload=lab.read("exec","-T","bff-service","curl","-fsS","--max-time","10","http://127.0.0.1:8025/api/v1/messages")
     return json.loads(payload).get("messages") or []
 
 def send_to_sink(lab,kind,identifier):
