@@ -161,7 +161,7 @@ class Lab:
 
     def sql_prefix(self, program="mysql"):
         return ["exec", "-T", "-e", "MYSQL_PWD=" + ROOT_PASSWORD, "mysql",
-                program, "-h", "127.0.0.1", "-uroot"]
+                program, "--default-character-set=utf8mb4", "-h", "127.0.0.1", "-uroot"]
 
     def sql(self, statement):
         return self.read(*self.sql_prefix(), "-sN", "-e", statement)
@@ -290,8 +290,10 @@ def fingerprint(lab):
                        if (schema,table,col) in MONEY_COLUMNS else ident(col) for col in names]
             fq = ident(schema) + "." + ident(table)
             count = int(lab.sql("SELECT COUNT(*) FROM " + fq))
-            data = lab.sql("SELECT " + ",".join(columns) + " FROM " + fq)
-            # mysql batch format escapes embedded newlines/tabs. Sort rows to avoid dependence on query order.
+            encoded = [f"IFNULL(HEX(CAST({column} AS BINARY)),\'NULL\')" for column in columns]
+            data = lab.sql("SELECT " + ",".join(encoded) + " FROM " + fq)
+            # Hex-encode every value (including accents, binary, whitespace); distinguish NULL from empty.
+            # Sort rows to avoid dependence on query order.
             digest = hashlib.sha256("\n".join(sorted(data.splitlines())).encode()).hexdigest()
             result[f"{schema}.{table}"] = (tuple(names),count,digest)
     return result
@@ -494,11 +496,11 @@ def main():
                 close_upon_failure(source)
             restored=Lab(root,CANDIDATE,"restored",td)
             try:
+                for key in VOLUMES:
+                    cold_restore(restored,key,files[key],checksums[key])
                 restored.mysql(); restored.restore(files["mysql"],sql_sha)
                 equal_fingerprint(fingerprint(restored),db_fingerprint,"MySQL cold restore")
                 require(versions(restored)==NEW and money_types(restored,"decimal")==6,"Wrong restored schema")
-                for key in VOLUMES:
-                    cold_restore(restored,key,files[key],checksums[key])
                 restored.run("up","-d","--no-build","rabbitmq","kafka")
                 wait_for("Recovered Rabbit durable queue",lambda: queue_state(restored)==(1,0),180)
                 wait_for("Recovered Kafka metadata",lambda: kafka_state(restored)==state,180)
