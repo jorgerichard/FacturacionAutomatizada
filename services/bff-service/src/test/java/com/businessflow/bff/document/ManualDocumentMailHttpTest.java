@@ -39,6 +39,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ManualDocumentMailHttpTest {
     private static final String MAILBOX = "cliente@example.test";
     private static final AtomicReference<String> invoiceEmail = new AtomicReference<>(MAILBOX);
+    private static final String HIGH_AMOUNT = "999999999999999.9999";
+    private static final String NEAR_AMOUNT = "999999999999999.9998";
+    private static final AtomicReference<String> precisionInvoiceTotal = new AtomicReference<>(HIGH_AMOUNT);
     private static final HttpServer gateway = gateway();
     private static final GreenMail smtp = mailbox();
 
@@ -123,6 +126,44 @@ class ManualDocumentMailHttpTest {
         assertThat(post("/send", confirmation, "admin").getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     }
 
+    @Test
+    void validatesAmountsWithoutRoundingAndRejectsContradictoryExactFields() throws Exception {
+        smtp.purgeEmailFromAllMailboxes();
+        precisionInvoiceTotal.set(HIGH_AMOUNT);
+        assertThat(Double.parseDouble(HIGH_AMOUNT)).isEqualTo(Double.parseDouble(NEAR_AMOUNT));
+        assertThat(post("/boleta/precision-near/preview", null, "admin").getStatusCode())
+                .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(post("/boleta/precision-conflict/preview", null, "admin").getStatusCode())
+                .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(post("/factura/46/preview", null, "admin").getStatusCode())
+                .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(smtp.getReceivedMessages()).isEmpty();
+
+        var preview = post("/boleta/precision-equal/preview", null, "admin");
+        assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(post("/send", Map.of("previewId", preview.getBody().get("previewId")), "admin").getStatusCode())
+                .isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(smtp.waitForIncomingEmail(4000, 1)).isTrue();
+        assertThat(smtp.getReceivedMessages()).hasSize(1);
+    }
+
+    @Test
+    void invalidatesInvoicePreviewWhenAmountChangesByOneTenThousandth() throws Exception {
+        smtp.purgeEmailFromAllMailboxes();
+        precisionInvoiceTotal.set(HIGH_AMOUNT);
+        var preview = post("/factura/45/preview", null, "admin");
+        assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var confirmation = Map.of("previewId", preview.getBody().get("previewId"));
+        try {
+            precisionInvoiceTotal.set(NEAR_AMOUNT);
+            assertThat(post("/send", confirmation, "admin").getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(smtp.getReceivedMessages()).isEmpty();
+        } finally {
+            precisionInvoiceTotal.set(HIGH_AMOUNT);
+        }
+        assertThat(post("/send", confirmation, "admin").getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    }
+
     private ResponseEntity<Map> post(String path, Object body, String token) {
         var headers = new HttpHeaders();
         if (token != null) {
@@ -168,6 +209,25 @@ class ManualDocumentMailHttpTest {
                 case "/api/invoices/44" -> """
                         {"id":44,"number":"FAC-00044","customerId":7,"total":24000,"paymentStatus":"Pendiente"}
                         """;
+                case "/api/invoices/45" -> """
+                        {"id":45,"number":"FAC-00045","customerId":7,"customerName":"Cliente ficticio",
+                         "total":%s,"paymentStatus":"Pagada"}
+                        """.formatted(precisionInvoiceTotal.get());
+                case "/api/invoices/46" -> """
+                        {"id":46,"number":"FAC-00046","customerId":7,"total":%s,"totalExact":"%s","paymentStatus":"Pagada"}
+                        """.formatted(HIGH_AMOUNT, NEAR_AMOUNT);
+                case "/api/receipts/precision-near" -> """
+                        {"id":"precision-near","invoiceId":"45","customerId":"7","amount":%s,
+                         "currency":"CLP","status":"VALIDATED"}
+                        """.formatted(NEAR_AMOUNT);
+                case "/api/receipts/precision-conflict" -> """
+                        {"id":"precision-conflict","invoiceId":"45","customerId":"7","amount":%s,"amountExact":"%s",
+                         "currency":"CLP","status":"VALIDATED"}
+                        """.formatted(HIGH_AMOUNT, NEAR_AMOUNT);
+                case "/api/receipts/precision-equal" -> """
+                        {"id":"precision-equal","invoiceId":"45","customerId":"7","amount":%s,"amountExact":"%s",
+                         "currency":"CLP","status":"VALIDATED"}
+                        """.formatted(HIGH_AMOUNT, HIGH_AMOUNT);
                 case "/api/receipts/receipt-43" -> """
                         {"id":"receipt-43","invoiceId":"42","customerId":"7","amount":24000,
                          "currency":"CLP","status":"VALIDATED"}
