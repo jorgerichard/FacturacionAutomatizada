@@ -1109,17 +1109,7 @@ try {
     const exactNav = operatorPage.getByRole('navigation');
     const collectedCard = operatorPage.locator('article').filter({has:operatorPage.getByText('Cobrado este mes',{exact:true})});
     const [whole, fraction = ''] = afterPrecision.collectedThisMonthExact.split('.');
-    const dashboardLabel = '
-
-    await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
-    await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
-    assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);
-  }
-} finally {
-  if (browser) await browser.close();
-  vite.kill();
-}
- + BigInt(whole).toLocaleString('es-CL') + (fraction ? ',' + fraction : '');
+    const dashboardLabel = '$' + BigInt(whole).toLocaleString('es-CL') + (fraction ? ',' + fraction : '');
     await collectedCard.getByText(dashboardLabel,{exact:true}).waitFor();
     await exactNav.getByRole('button',{name:/Reportes/}).click();
     const exactCustomer = operatorPage.getByRole('combobox',{name:'Cliente documental'});

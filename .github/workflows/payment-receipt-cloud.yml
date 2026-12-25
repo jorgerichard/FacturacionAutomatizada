@@ -96,6 +96,7 @@ jobs:
         run: |
           npm ci
           node --test
+          node --check e2e/payment-documents.mjs
           npm run build
 
       - name: Build the jars required by Docker Compose
