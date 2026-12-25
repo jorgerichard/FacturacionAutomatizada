@@ -128,6 +128,20 @@ class ReceiptServiceApplicationTest {
     }
 
     @Test
+    void refusesToCreateSecondReceiptForLegacyInvoice() {
+        var historical = new Receipt("43", "7", 1250.50, "CLP", "Histórica");
+        historical.setStatus("VALIDATED");
+        receipts.saveAndFlush(historical);
+        when(billingIntegrationClient.requireReceiptSource("43")).thenReturn(
+                new BillingIntegrationClient.ReceiptSource(43L, "FAC-00043", 7L, "Cliente QA",
+                        1250.50, "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
+        assertThat(restTemplate.postForEntity("/api/receipts", Map.of("invoiceId","43"), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(receipts.findAll().stream().filter(r -> "43".equals(r.getInvoiceId()))).hasSize(1);
+        verifyNoInteractions(receiptEmailService);
+    }
+
+    @Test
     void ignoresLegacyCreationEventsAndDeduplicatesConfirmedPaymentsWithoutEmail() {
         Map<String, Object> event = Map.of("eventType", "INVOICE_PAID",
                 "invoiceId", 527, "invoiceNumber", "FAC-00527", "customerId", 7,

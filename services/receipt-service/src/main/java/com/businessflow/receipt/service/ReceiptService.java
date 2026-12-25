@@ -57,6 +57,8 @@ public class ReceiptService {
         Creation result;
         try {
             result = transactions.execute(tx -> findOrInsert(receipt));
+        } catch (ResponseStatusException conflict) {
+            throw conflict;
         } catch (RuntimeException failure) {
             // A simultaneous broker delivery or manual retry may have won the primary key.
             // Only return the existing record if every canonical field matches; never overwrite it.
@@ -83,6 +85,10 @@ public class ReceiptService {
     }
 
     private Creation findOrInsert(Receipt receipt) {
+        if (receiptRepository.existsByInvoiceIdAndIdNot(receipt.getInvoiceId(), receipt.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Existe una boleta histórica con otro identificador; requiere conciliación.");
+        }
         var existing = receiptRepository.findById(receipt.getId());
         if (existing.isPresent()) return new Creation(requireMatching(existing.get(), receipt), false);
         // INSERT only; a simultaneous attempt cannot replace the winning row.
