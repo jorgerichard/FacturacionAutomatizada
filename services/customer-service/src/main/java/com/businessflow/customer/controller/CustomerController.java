@@ -53,6 +53,14 @@ public class CustomerController {
         return customerService.update(id, request);
     }
 
+    @PutMapping("/{id}/active")
+    public CustomerResponse setActive(@PathVariable Long id, @RequestBody ActivationRequest request) {
+        if (request == null || request.active() == null) throw new IllegalArgumentException("El estado activo es obligatorio");
+        return customerService.setActive(id, request.active());
+    }
+
+    public record ActivationRequest(Boolean active) { }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {

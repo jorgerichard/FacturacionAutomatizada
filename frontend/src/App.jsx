@@ -830,6 +830,23 @@ function App() {
     setCustomerEditForm({ name: customer.name, rut: customer.rut, email: customer.email });
   };
 
+  const handleCustomerActivation = async (customer) => {
+    try {
+      const response = await fetchWithAuth(`/api/customers/${customer.id}/active`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !customer.active }),
+      });
+      if (!response?.ok) {
+        const details = await response?.json().catch(() => null);
+        setStatusError(details?.message || 'No fue posible cambiar el estado del cliente.');
+        return;
+      }
+      const updated = await response.json();
+      setCustomers(current => current.map(row => row.id === updated.id ? updated : row));
+      setFeedback(updated.active ? 'Cliente reactivado.' : 'Cliente archivado. Se conserva su historial.');
+    } catch (error) { handleApiError(error); }
+  };
+
   const handleCancelCustomerEdit = () => {
     setEditingCustomerId(null);
     setCustomerEditForm({ name: '', rut: '', email: '' });
@@ -1252,7 +1269,7 @@ function App() {
                               <td colSpan="4" style={{ padding: '0.85rem 1rem' }}>
                                 <div style={{ display: 'grid', gap: '0.6rem', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
                                           <input value={customerEditForm.name} onChange={(event) => setCustomerEditForm({ ...customerEditForm, name: event.target.value })} placeholder="Nombre" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
-                                  <input value={customerEditForm.rut} onChange={(event) => setCustomerEditForm({ ...customerEditForm, rut: event.target.value })} placeholder="RUT" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                                  <input readOnly title="El RUT identifica al cliente; no puede sustituirse" value={customerEditForm.rut} placeholder="RUT" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                   <input value={customerEditForm.email} onChange={(event) => setCustomerEditForm({ ...customerEditForm, email: event.target.value })} placeholder="Correo" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                                     <button onClick={() => handleSaveCustomerEdit(customer.id)} style={{ border: 'none', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Guardar</button>
@@ -1267,7 +1284,11 @@ function App() {
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{customer.rut}</td>
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{customer.email}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
+                                <div style={{ display:'flex', gap:'0.5rem', flexWrap:'wrap' }}>
+                                <span>{customer.active === false ? 'Archivado' : 'Activo'}</span>
+                                <button disabled={!isAdmin} onClick={() => handleCustomerActivation(customer)}>{customer.active === false ? 'Reactivar' : 'Archivar'}</button>
                                 <button disabled={!isAdmin} onClick={() => handleStartCustomerEdit(customer)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>
+                                </div>
                               </td>
                             </tr>
                           )
@@ -1360,7 +1381,7 @@ function App() {
                   </div>
                   <select required aria-label="Cliente de la cotización" disabled={!isAdmin || savingQuotation} value={quotationForm.customerId} onChange={event => setQuotationForm({ ...quotationForm, customerId: event.target.value, customerName: '' })} style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }}>
                     <option value="">Selecciona cliente registrado</option>
-                    {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
+                    {customers.filter(customer => customer.active !== false).map(customer => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
                     <option value="prospect">Prospecto / sin registrar</option>
                   </select>
                   {quotationForm.customerId === 'prospect' && <input required maxLength={255} disabled={!isAdmin || savingQuotation} value={quotationForm.customerName} onChange={event => setQuotationForm({ ...quotationForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.8rem', borderRadius: '10px', background: '#0f172a', color: '#e2e8f0' }} />}
@@ -1464,7 +1485,7 @@ function App() {
                         <div style={{ display: 'grid', gap: '0.8rem', gridTemplateColumns: '1fr 1fr' }}>
                           <select required aria-label="Cliente de la orden" value={orderForm.customerId} onChange={event => setOrderForm({ ...orderForm, customerId: event.target.value, customerName: '' })} style={{ padding: '0.85rem', borderRadius: '12px', background: '#0f172a', color: '#e2e8f0' }}>
                             <option value="">Selecciona cliente registrado</option>
-                            {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
+                            {customers.filter(customer => customer.active !== false).map(customer => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
                             <option value="prospect">Prospecto / sin registrar</option>
                           </select>
                           {orderForm.customerId === 'prospect' && <input required maxLength={255} value={orderForm.customerName} onChange={event => setOrderForm({ ...orderForm, customerName: event.target.value })} placeholder="Cliente" style={{ padding: '0.85rem', borderRadius: '12px', background: '#0f172a', color: '#e2e8f0' }} />}
@@ -1545,7 +1566,7 @@ function App() {
                                           <select required value={saleInvoiceCustomerId} disabled={issuingSaleInvoice || order.customerId != null}
                                             onChange={(event) => setSaleInvoiceCustomerId(event.target.value)}>
                                             <option value="">Selecciona un cliente</option>
-                                            {customers.filter(customer => order.customerId == null || customer.id === order.customerId).map((customer) => <option key={customer.id} value={customer.id}>
+                                            {customers.filter(customer => order.customerId == null ? customer.active !== false : customer.id === order.customerId).map((customer) => <option key={customer.id} value={customer.id}>
                                               {customer.name} ({customer.rut})
                                             </option>)}
                                           </select>
@@ -1608,10 +1629,10 @@ function App() {
                   </div>
                   <select disabled={!isAdmin} required value={invoiceForm.customerId} onChange={(event) => setInvoiceForm({ ...invoiceForm, customerId: event.target.value })} style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }}>
                     <option value="">Selecciona un cliente</option>
-                    {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
+                    {customers.filter(customer => customer.active !== false).map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
                   </select>
                   <input disabled={!isAdmin} required type="number" min="0.01" step="0.01" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
-                  <button disabled={!isAdmin || customers.length === 0} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin && customers.length > 0 ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin && customers.length > 0 ? 'pointer' : 'not-allowed' }}>Emitir factura</button>
+                  <button disabled={!isAdmin || !customers.some(customer => customer.active !== false)} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin && customers.length > 0 ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin && customers.length > 0 ? 'pointer' : 'not-allowed' }}>Emitir factura</button>
                 </form>
 
                 <section style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '16px', overflow: 'hidden', background: '#111827', boxShadow: '0 18px 45px rgba(15, 23, 42, 0.16)' }}>
@@ -1663,7 +1684,7 @@ function App() {
                                 <div style={{ display: 'grid', gap: '0.6rem', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
                                   <select required value={invoiceEditForm.customerId} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, customerId: event.target.value })} style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }}>
                                     <option value="">Selecciona un cliente</option>
-                                    {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+                                    {customers.filter(customer => customer.active !== false).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
                                   </select>
                                   <input type="number" min="0" value={invoiceEditForm.total} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

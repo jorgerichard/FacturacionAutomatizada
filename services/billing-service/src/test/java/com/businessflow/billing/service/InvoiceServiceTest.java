@@ -245,6 +245,16 @@ class InvoiceServiceTest {
         verify(paymentEvents, never()).save(any());
     }
 
+    @Test
+    void refusesDirectInvoiceForArchivedCustomerBeforeNumberAllocation() {
+        when(customerClient.findById(7L)).thenReturn(new CustomerIntegrationClient.Customer(
+                7L, "Cliente archivado", "1-9", "cliente@example.test", false));
+        var rejected = assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.createInvoice(new InvoiceCreateRequest(7L, 1250.0)));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, rejected.status());
+        verifyNoInteractions(invoiceRepository, sequenceRepository, eventPublisher, paymentEvents);
+    }
+
     private InvoiceEntity existingInvoice(String paymentStatus) {
         var invoice = new InvoiceEntity(7L, "Cliente", "FAC-00042", "Pendiente", 1250.0, paymentStatus, "17/12/2026");
         org.springframework.test.util.ReflectionTestUtils.setField(invoice, "id", 42L);

@@ -40,8 +40,11 @@ public class RegisteredCustomerLookup {
         try {
             Buyer customer = http.getForObject(url + "/api/customers/{id}", Buyer.class, id);
             if (customer == null || !id.equals(customer.id()) || customer.name() == null
-                    || customer.name().isBlank() || customer.name().length() > 255) {
+                    || customer.name().isBlank() || customer.name().length() > 255 || customer.active() == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Respuesta de Cliente no válida.");
+            }
+            if (!Boolean.TRUE.equals(customer.active())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "El cliente está archivado; reactívalo antes de crear una operación.");
             }
             return customer;
         } catch (HttpClientErrorException.NotFound error) {
@@ -54,5 +57,7 @@ public class RegisteredCustomerLookup {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Buyer(Long id, String name) {}
+    public record Buyer(Long id, String name, Boolean active) {
+        public Buyer(Long id, String name) { this(id, name, true); }
+    }
 }

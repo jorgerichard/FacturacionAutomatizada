@@ -42,7 +42,16 @@ public class CustomerService {
     @Transactional
     public CustomerResponse update(Long id, CustomerRequest request) {
         String rut = validate(request);
-        CustomerEntity entity = find(id);
+        CustomerEntity entity = lock(id);
+        String existingRut;
+        try {
+            existingRut = canonicalRut(entity.getRut());
+        } catch (IllegalArgumentException invalidHistoricalRut) {
+            throw new CustomerConflictException("El RUT histórico requiere conciliación antes de editar el cliente.");
+        }
+        if (!existingRut.equals(rut)) {
+            throw new CustomerConflictException("No se puede cambiar el RUT de un cliente registrado. Registra otra identidad o solicita conciliación.");
+        }
         rejectDuplicate(rut, id);
         entity.setName(request.name().trim());
         entity.setRut(rut);
@@ -65,8 +74,26 @@ public class CustomerService {
         }
     }
 
+    @Transactional
     public void delete(Long id) {
-        repository.delete(find(id));
+        // Preserve every cross-service reference; DELETE is a reversible archive, never a physical removal.
+        setActiveInternal(id, false);
+    }
+
+    @Transactional
+    public CustomerResponse setActive(Long id, boolean active) {
+        return setActiveInternal(id, active);
+    }
+
+    private CustomerResponse setActiveInternal(Long id, boolean active) {
+        var entity = lock(id);
+        if (entity.isActive() == active) return toResponse(entity);
+        entity.setActive(active);
+        return toResponse(repository.saveAndFlush(entity));
+    }
+
+    private CustomerEntity lock(Long id) {
+        return repository.lockById(id).orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
     private CustomerEntity find(Long id) {
@@ -110,6 +137,6 @@ public class CustomerService {
     }
 
     private CustomerResponse toResponse(CustomerEntity entity) {
-        return new CustomerResponse(entity.getId(), entity.getName(), entity.getRut(), entity.getEmail());
+        return new CustomerResponse(entity.getId(), entity.getName(), entity.getRut(), entity.getEmail(), entity.isActive());
     }
 }

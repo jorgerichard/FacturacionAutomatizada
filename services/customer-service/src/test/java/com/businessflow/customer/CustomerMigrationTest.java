@@ -30,16 +30,17 @@ class CustomerMigrationTest {
 
             var flyway = Flyway.configure().dataSource(url, "sa", "")
                     .baselineOnMigrate(true).baselineVersion("0").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
             assertThat(flyway.migrate().migrationsExecuted).isZero();
 
-            try (var rows = statement.executeQuery("SELECT id, name, rut, email FROM customers")) {
+            try (var rows = statement.executeQuery("SELECT id, name, rut, email, active FROM customers")) {
                 assertThat(rows.next()).isTrue();
                 assertThat(rows.getLong("id")).isEqualTo(17L);
                 assertThat(rows.getString("name")).isEqualTo("Cliente existente");
                 assertThat(rows.getString("rut")).isEqualTo("1-9");
                 assertThat(rows.getString("email")).isEqualTo("existing@example.test");
+                assertThat(rows.getBoolean("active")).isTrue();
                 assertThat(rows.next()).isFalse();
             }
         }

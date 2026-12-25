@@ -24,6 +24,9 @@ public class CustomerEntity {
     @Column(nullable = false)
     private String email;
 
+    @Column(nullable = false)
+    private boolean active = true;
+
     public CustomerEntity() {}
 
     public CustomerEntity(String name, String rut, String email) {
@@ -36,6 +39,8 @@ public class CustomerEntity {
     public String getName() { return name; }
     public String getRut() { return rut; }
     public String getEmail() { return email; }
+    public boolean isActive() { return active; }
+    public void setActive(boolean active) { this.active = active; }
     public void setName(String name) { this.name = name; }
     public void setRut(String rut) { this.rut = rut; }
     public void setEmail(String email) { this.email = email; }

@@ -353,6 +353,30 @@ def main():
     assert any(i["id"] == candidate["id"] and i["paymentRegistered"] for i in request("/invoices", token=admin)[1])
     print("QA_PAID_DOCUMENT_INTEGRITY PASS paid and reopened protected, legacy fail closed, edit/payment race consistent, pending editable")
 
+    # Customer identity persists across schemas; archive rather than physically delete.
+    customer_path = f"/customers/{registered}"
+    original = request(customer_path, token=admin, base=GATEWAY)[1]
+    assert original["active"] is True
+    request(customer_path, "PUT", {"name": original["name"], "email": original["email"], "rut":"3-5"}, admin, (409,))
+    request(customer_path + "/active", "PUT", {"active":False}, user, (403,))
+    request(customer_path, "DELETE", token=admin, expected=(204,), base=GATEWAY)
+    request(customer_path, "DELETE", token=admin, expected=(204,), base=GATEWAY)
+    archived = request(customer_path, token=admin, base=GATEWAY)[1]
+    assert archived["active"] is False and archived["rut"] == original["rut"]
+    assert sql("customer_db", f"SELECT COUNT(*) FROM customers WHERE id={int(registered)};") == "1"
+    request("/customers", "POST", {"name":"Duplicado histórico","rut":original["rut"],"email":"duplicate@example.test"}, admin, (409,))
+    request("/quotations", "POST", linked_body, admin, (409,))
+    request("/sales-orders", "POST", {**linked_body,"status":"Borrador"}, admin, (409,))
+    request("/invoices", "POST", {"customerId":registered,"total":900}, admin, (409,))
+    # Existing documents and registered sales remain available for collections and audit.
+    assert request(protected, token=admin)[1]["customerId"] == registered
+    assert request(issue, "POST", {"customerId":registered}, admin)[1]["id"] == invoice["id"]
+    assert any(c["id"] == registered and not c["active"] for c in request("/customers", token=admin)[1])
+    assert request(customer_path + "/active", "PUT", {"active":True}, admin)[1]["active"] is True
+    assert request(customer_path + "/active", "PUT", {"active":True}, admin)[1]["id"] == registered
+    assert request("/invoices", "POST", {"customerId":registered,"total":900}, admin, (201,))[1]["customerId"] == registered
+    print("QA_CUSTOMER_ARCHIVE PASS immutable RUT, archive preserves cross-service identity, new operations blocked, roles and reactivation")
+
 
 
 

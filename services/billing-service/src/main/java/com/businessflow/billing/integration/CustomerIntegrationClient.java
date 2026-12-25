@@ -44,7 +44,7 @@ public class CustomerIntegrationClient {
                     Customer.class
             );
             if (customer == null || customer.id() == null || !customerId.equals(customer.id())
-                    || customer.name() == null || customer.name().isBlank()) {
+                    || customer.name() == null || customer.name().isBlank() || customer.active() == null) {
                 throw new CustomerServiceException(
                         HttpStatus.BAD_GATEWAY,
                         "Customer service returned an invalid customer response"
@@ -88,6 +88,9 @@ public class CustomerIntegrationClient {
         return false;
     }
 
-    public record Customer(Long id, String name, String rut, String email) {
+    public record Customer(Long id, String name, String rut, String email, Boolean active) {
+        public Customer(Long id, String name, String rut, String email) {
+            this(id, name, rut, email, true);
+        }
     }
 }

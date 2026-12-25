@@ -112,6 +112,14 @@ async function runNavigationSmoke(page, nav, token) {
   const persisted = (await api('/customers', { token })).find(row => row.id === created.id);
   assert.deepEqual([persisted?.name, persisted?.rut, persisted?.email], [f.updatedCustomer, f.rut, f.email]);
   console.log('QA_NAV PASS Clientes: UI create, search, update and backend readback');
+  const customerRow = rowWith(page, f.updatedCustomer);
+  await customerRow.getByRole('button', { name: 'Archivar', exact: true }).click();
+  await customerRow.getByText('Archivado', { exact: true }).waitFor();
+  assert.equal((await api('/customers', { token })).find(row => row.id === created.id).active, false);
+  await customerRow.getByRole('button', { name: 'Reactivar', exact: true }).click();
+  await customerRow.getByText('Activo', { exact: true }).waitFor();
+  assert.equal((await api('/customers', { token })).find(row => row.id === created.id).active, true);
+  console.log('QA_CUSTOMER_ARCHIVE_UI PASS archive/reactivate preserves identity and customer data');
 
   await open('Resumen');
   assert.ok(Number.isInteger(summary.customersCount), 'The live customer counter was unavailable');

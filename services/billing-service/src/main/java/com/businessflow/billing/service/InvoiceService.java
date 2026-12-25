@@ -101,7 +101,7 @@ public class InvoiceService {
     @Transactional
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
         validateInvoice(request);
-        CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
+        CustomerIntegrationClient.Customer customer = requireActiveCustomer(customerIntegrationClient.findById(request.customerId()));
         InvoiceEntity saved = savePendingInvoice(customer, request.total(), lockInvoiceSequence(), null);
         invoiceEventPublisher.publishInvoiceCreated(saved);
         return toResponse(saved);
@@ -125,6 +125,9 @@ public class InvoiceService {
             throw new SourceRejected(HttpStatus.CONFLICT, "El total confirmado no puede representarse sin pérdida en Facturación.");
         }
         var customer = customerIntegrationClient.findById(customerId);
+        // Existing registered sales are obligations that may be invoiced after their buyer is archived.
+        // Name-only historical/prospect sales require a currently active registered identity.
+        if (sale.customerId() == null) requireActiveCustomer(customer);
         // A claim survives timeouts/rollbacks in Billing and never releases automatically.
         // Validate the canonical amount and customer before claiming the row.
         var reservedSale = salesSource.reserveForInvoice(saleId, customer.id(), authorization);
@@ -172,7 +175,7 @@ public class InvoiceService {
         InvoiceEntity entity = lockInvoice(id);
         ensureUnlinked(entity);
         ensureNoPaymentHistory(entity);
-        CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
+        CustomerIntegrationClient.Customer customer = requireActiveCustomer(customerIntegrationClient.findById(request.customerId()));
         entity.setCustomerId(customer.id());
         entity.setCustomerName(customer.name());
         entity.setTotal(request.total());
@@ -262,6 +265,13 @@ public class InvoiceService {
             throw new SourceRejected(HttpStatus.CONFLICT,
                     "Una factura vinculada a una venta no admite cambiar sus datos ni eliminarse.");
         }
+    }
+
+    private CustomerIntegrationClient.Customer requireActiveCustomer(CustomerIntegrationClient.Customer customer) {
+        if (!Boolean.TRUE.equals(customer.active())) {
+            throw new SourceRejected(HttpStatus.CONFLICT, "El cliente está archivado; reactívalo antes de emitir o editar una factura directa.");
+        }
+        return customer;
     }
 
     private InvoiceEntity findById(Long id) {
