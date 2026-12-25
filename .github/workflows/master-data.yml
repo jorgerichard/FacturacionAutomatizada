@@ -69,19 +69,25 @@ jobs:
           docker compose config --quiet
           docker compose --parallel 2 up -d --build bff-service
 
-      - name: Rehearse Billing V6 to V7 decimal migration on isolated MySQL schemas
+      - name: Rehearse Billing V7 and Receipt V2 decimal migrations on isolated MySQL schemas
         env:
           BF_BILLING_DECIMAL_QA: 'true'
+          BF_RECEIPT_DECIMAL_QA: 'true'
         run: |
           test "$GITHUB_ACTIONS" = true
           test "$COMPOSE_PROJECT_NAME" = businessflow-master-data-ci
           MYSQL_PWD="$MYSQL_ROOT_PASSWORD" docker compose exec -T -e MYSQL_PWD mysql mysql -h 127.0.0.1 -uroot <<'SQL'
           CREATE DATABASE billing_decimal_qa_good;
           CREATE DATABASE billing_decimal_qa_bad;
+          CREATE DATABASE receipt_decimal_qa_good;
+          CREATE DATABASE receipt_decimal_qa_bad;
           GRANT ALL PRIVILEGES ON billing_decimal_qa_good.* TO 'businessflow'@'%';
           GRANT ALL PRIVILEGES ON billing_decimal_qa_bad.* TO 'businessflow'@'%';
+          GRANT ALL PRIVILEGES ON receipt_decimal_qa_good.* TO 'businessflow'@'%';
+          GRANT ALL PRIVILEGES ON receipt_decimal_qa_bad.* TO 'businessflow'@'%';
           SQL
           mvn --batch-mode --no-transfer-progress -f services/billing-service/pom.xml -Dtest=BillingDecimalMigrationMySqlTest test
+          mvn --batch-mode --no-transfer-progress -f services/receipt-service/pom.xml -Dtest=ReceiptDecimalMigrationMySqlTest test
 
       - name: Validate master data, permissions and MySQL constraints
         run: python3 -u scripts/ci-master-data.py

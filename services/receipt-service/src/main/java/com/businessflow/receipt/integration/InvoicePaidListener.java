@@ -7,6 +7,7 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.Map;
 
 @Component
@@ -24,7 +25,7 @@ public class InvoicePaidListener {
         }
         final long invoiceId;
         final long customerId;
-        final double amount;
+        final BigDecimal amount;
         final Instant confirmedAt;
         String invoiceNumber = String.valueOf(event.getOrDefault("invoiceNumber", ""));
         String customerName = String.valueOf(event.getOrDefault("customerName", ""));
@@ -32,9 +33,18 @@ public class InvoicePaidListener {
         try {
             invoiceId = Long.parseLong(String.valueOf(event.get("invoiceId")));
             customerId = Long.parseLong(String.valueOf(event.get("customerId")));
-            amount = Double.parseDouble(String.valueOf(event.get("total")));
+            amount = new BigDecimal(String.valueOf(event.get("total")));
+            // Older messages may contain only the numeric total; the JSON converter
+            // reads fractional values as BigDecimal, not Double. New events include
+            // the exact string too and both representations must agree.
+            if (event.containsKey("totalExact")) {
+                if (!(event.get("totalExact") instanceof String exact)
+                        || amount.compareTo(new BigDecimal(exact)) != 0) {
+                    throw new IllegalArgumentException("Importes de evento no coinciden");
+                }
+            }
             confirmedAt = Instant.parse(String.valueOf(event.get("confirmedAt")));
-            if (invoiceId <= 0 || customerId <= 0 || !Double.isFinite(amount) || amount <= 0
+            if (invoiceId <= 0 || customerId <= 0 || !ReceiptMoney.isValid(amount)
                     || invoiceNumber.isBlank() || customerName.isBlank() || !"CLP".equals(currency)) {
                 throw new IllegalArgumentException("Datos de pago inválidos");
             }

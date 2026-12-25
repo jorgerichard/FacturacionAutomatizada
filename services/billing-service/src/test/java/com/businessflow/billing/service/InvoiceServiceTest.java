@@ -111,10 +111,10 @@ class InvoiceServiceTest {
     }
 
     @Test
-    void rejectsConfirmedTotalsThatLosePrecisionUnderTheLegacyInvoiceType() {
+    void rejectsConfirmedTotalsOutsideTheDecimalDomain() {
         when(salesSource.requireConfirmed(18L, "Bearer session"))
                 .thenReturn(new SalesInvoiceSourceClient.Source(18L, "Confirmada", true,
-                        new BigDecimal("900719925474099.1234")));
+                        new BigDecimal("1000000000000000")));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
                 () -> invoiceService.issueFromSale(18L, 7L, "Bearer session"));
         verify(invoiceRepository, never()).save(any());

@@ -25,6 +25,7 @@ import com.businessflow.receipt.integration.BillingIntegrationClient;
 import com.businessflow.receipt.integration.CustomerIntegrationClient;
 import com.businessflow.receipt.integration.RabbitEventPublisher;
 import java.util.Map;
+import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -57,7 +58,25 @@ class ReceiptServiceApplicationTest {
     void setUp() {
         when(billingIntegrationClient.requireReceiptSource("42")).thenReturn(
                 new BillingIntegrationClient.ReceiptSource(42L, "FAC-00042", 7L, "Cliente QA",
-                        1250.50, "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
+                        new BigDecimal("1250.50"), "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
+    }
+
+    @Test
+    void preservesFullDecimalEventAndRejectsConflictingProjection() {
+        BigDecimal max = new BigDecimal("999999999999999.9999");
+        Map<String, Object> event = Map.of("eventType", "INVOICE_PAID",
+                "invoiceId", 528, "invoiceNumber", "FAC-00528", "customerId", 7,
+                "customerName", "Cliente QA", "total", max, "totalExact", max.toPlainString(),
+                "currency", "CLP", "confirmedAt", "2026-12-17T12:00:00Z");
+        paidListener.handleInvoicePaid(event);
+        paidListener.handleInvoicePaid(event);
+        assertThat(receipts.findAll().stream().filter(row -> "528".equals(row.getInvoiceId())))
+                .singleElement().satisfies(row -> assertThat(row.getAmount()).isEqualByComparingTo(max));
+        var conflicting = new java.util.HashMap<>(event);
+        conflicting.put("totalExact", "999999999999999.9998");
+        assertThatThrownBy(() -> paidListener.handleInvoicePaid(conflicting))
+                .isInstanceOf(AmqpRejectAndDontRequeueException.class);
+        verifyNoInteractions(receiptEmailService);
     }
 
     @Test
@@ -131,12 +150,12 @@ class ReceiptServiceApplicationTest {
 
     @Test
     void refusesToCreateSecondReceiptForLegacyInvoice() {
-        var historical = new Receipt("43", "7", 1250.50, "CLP", "Histórica");
+        var historical = new Receipt("43", "7", new BigDecimal("1250.50"), "CLP", "Histórica");
         historical.setStatus("VALIDATED");
         receipts.saveAndFlush(historical);
         when(billingIntegrationClient.requireReceiptSource("43")).thenReturn(
                 new BillingIntegrationClient.ReceiptSource(43L, "FAC-00043", 7L, "Cliente QA",
-                        1250.50, "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
+                        new BigDecimal("1250.50"), "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
         assertThat(restTemplate.postForEntity("/api/receipts", Map.of("invoiceId","43"), Map.class).getStatusCode())
                 .isEqualTo(HttpStatus.CONFLICT);
         assertThat(receipts.findAll().stream().filter(r -> "43".equals(r.getInvoiceId()))).hasSize(1);
@@ -158,7 +177,7 @@ class ReceiptServiceApplicationTest {
         assertThat(receipts.findAll().stream().filter(receipt -> "527".equals(receipt.getInvoiceId())))
                 .singleElement().satisfies(receipt -> {
                     assertThat(receipt.getCustomerId()).isEqualTo("7");
-                    assertThat(receipt.getAmount()).isEqualTo(24000.0);
+                    assertThat(receipt.getAmount()).isEqualByComparingTo("24000.0000");
                     assertThat(receipt.getCurrency()).isEqualTo("CLP");
                 });
         verify(rabbitEventPublisher).publishReceiptCreated(argThat(receipt -> "527".equals(receipt.getInvoiceId())));

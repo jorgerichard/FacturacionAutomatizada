@@ -41,7 +41,7 @@ class BillingIntegrationClientTest {
                         """, MediaType.APPLICATION_JSON));
         var source = client.requireReceiptSource("42");
         assertEquals(7L, source.customerId());
-        assertEquals(1250.5, source.total());
+        assertEquals(0, new java.math.BigDecimal("1250.5").compareTo(source.total()));
         server.verify();
     }
 

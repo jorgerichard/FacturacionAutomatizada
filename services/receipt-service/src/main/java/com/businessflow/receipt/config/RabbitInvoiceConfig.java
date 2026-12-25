@@ -1,5 +1,7 @@
 package com.businessflow.receipt.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -39,7 +41,7 @@ public class RabbitInvoiceConfig {
     }
 
     @Bean
-    public Jackson2JsonMessageConverter rabbitMessageConverter() {
-        return new Jackson2JsonMessageConverter();
+    public Jackson2JsonMessageConverter rabbitMessageConverter(ObjectMapper mapper) {
+        return new Jackson2JsonMessageConverter(mapper.copy().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS));
     }
 }

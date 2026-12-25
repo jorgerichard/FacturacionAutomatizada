@@ -1148,6 +1148,46 @@ try {
     assert.equal((await captured()).length,2,'Precision test must not send mail');
     console.log('QA_MONEY_REPORT_UI PASS exact aggregate, issuance/payment rows, dashboard and PDF amounts');
 
+    // Real browser creation using a Chilean decimal comma: no JS Number conversion.
+    await page.reload();
+    const adminNav = page.getByRole('navigation');
+    await adminNav.getByRole('button',{name:/Facturas/}).click();
+    const maxForm = page.locator('form').filter({has:page.getByRole('heading',{name:'Emitir factura'})});
+    await maxForm.locator('select').selectOption(String(precisionCustomer.id));
+    await maxForm.getByPlaceholder('Total',{exact:true}).fill('999999999999999,9999');
+    const [maxResponse] = await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/api/invoices') && r.request().method()==='POST'),
+      maxForm.getByRole('button',{name:'Emitir factura',exact:true}).click()
+    ]);
+    assert.equal(maxResponse.status(),201);
+    const maxInvoice = await maxResponse.json();
+    assert.equal(maxInvoice.totalExact,expectedAggregate);
+    const maxRow = rowWith(page,maxInvoice.number);
+    await maxRow.getByText(expectedLabel,{exact:true}).waitFor();
+    await maxRow.getByRole('button',{name:'Marcar pagada',exact:true}).click();
+    await maxRow.getByRole('cell',{name:'Pagada',exact:true}).waitFor();
+    const maxReceipt = await retry(async()=> (await api('/receipts',{token})).find(r=>String(r.invoiceId)===String(maxInvoice.id)),
+      'Full-domain RabbitMQ receipt did not arrive');
+    assert.equal(maxReceipt.amountExact,expectedAggregate);
+    await adminNav.getByRole('button',{name:/Boletas/}).click();
+    await page.getByPlaceholder('Buscar boleta por ID, factura o cliente').fill(String(maxInvoice.id));
+    await rowWith(page,maxReceipt.id).getByText('999.999.999.999.999,9999 CLP',{exact:true}).waitFor();
+    for (const path of ['/invoices/'+maxInvoice.id+'/pdf','/receipts/'+maxReceipt.id+'/pdf']) {
+      const response = await fetch('http://127.0.0.1:8090/api'+path,{headers:{Authorization:'Bearer '+operatorToken},
+        signal:AbortSignal.timeout(8000)});
+      assert.equal(response.status,200);
+      const extracted = spawnSync('pdftotext',['-','-'],{input:Buffer.from(await response.arrayBuffer()),encoding:'utf8'});
+      assert.ifError(extracted.error);
+      assert.equal(extracted.status,0);
+      assert.ok(extracted.stdout.includes('999.999.999.999.999,9999'));
+    }
+    const recoveredMax = await api('/receipts',{method:'POST',token,data:{invoiceId:String(maxInvoice.id),amount:expectedAggregate}});
+    assert.equal(recoveredMax.id,maxReceipt.id);
+    assert.equal(recoveredMax.amountExact,expectedAggregate);
+    assert.equal((await captured()).length,2,'No auto-email for full-domain receipt');
+    console.log('QA_RECEIPT_DECIMAL_UI PASS browser decimal comma, maximum exact invoice and RabbitMQ receipt, PDFs and recovery');
+
+
 
     await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
     await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();

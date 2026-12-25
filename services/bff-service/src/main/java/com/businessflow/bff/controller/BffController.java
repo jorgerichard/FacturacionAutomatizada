@@ -384,7 +384,7 @@ public class BffController {
     }
 
     @GetMapping("/invoices")
-    public Mono<ResponseEntity<Object>> invoices(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+    public Mono<ResponseEntity<String>> invoices(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -392,11 +392,11 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/invoices")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/invoices/{id}")
-    public Mono<ResponseEntity<Object>> invoice(@PathVariable Long id,
+    public Mono<ResponseEntity<String>> invoice(@PathVariable Long id,
                                                 @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
@@ -405,11 +405,11 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/invoices/" + id)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/invoices/from-sale/{saleId}")
-    public Mono<ResponseEntity<Object>> issueInvoiceFromSale(
+    public Mono<ResponseEntity<String>> issueInvoiceFromSale(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @PathVariable Long saleId, @RequestBody Object body) {
         HttpHeaders headers = new HttpHeaders();
@@ -421,11 +421,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/invoices")
-    public Mono<ResponseEntity<Object>> createInvoice(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+    public Mono<ResponseEntity<String>> createInvoice(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                                       @RequestBody InvoiceAmountRequest body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
@@ -436,11 +436,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/receipts")
-    public Mono<ResponseEntity<Object>> receipts(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+    public Mono<ResponseEntity<String>> receipts(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -448,11 +448,11 @@ public class BffController {
         return webClient.get()
                 .uri("http://gateway-service:8080/api/receipts")
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PostMapping("/receipts")
-    public Mono<ResponseEntity<Object>> createReceipt(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+    public Mono<ResponseEntity<String>> createReceipt(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                                       @RequestBody ReceiptRecoveryRequest body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
@@ -463,11 +463,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PutMapping("/invoices/{id}")
-    public Mono<ResponseEntity<Object>> updateInvoice(@PathVariable Long id,
+    public Mono<ResponseEntity<String>> updateInvoice(@PathVariable Long id,
                                                       @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                                       @RequestBody InvoiceAmountRequest body) {
         HttpHeaders headers = new HttpHeaders();
@@ -479,11 +479,11 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @PutMapping("/invoices/{id}/payment-status")
-    public Mono<ResponseEntity<Object>> updatePaymentStatus(@PathVariable Long id,
+    public Mono<ResponseEntity<String>> updatePaymentStatus(@PathVariable Long id,
                                                             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                                             @RequestBody Object body) {
         HttpHeaders headers = new HttpHeaders();
@@ -495,7 +495,7 @@ public class BffController {
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @ExceptionHandler(WebClientResponseException.class)

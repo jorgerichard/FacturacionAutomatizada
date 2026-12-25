@@ -36,7 +36,7 @@ public class PaymentReceiptOutboxPublisher {
                                 "invoiceNumber", event.getInvoiceNumber(),
                                 "customerId", event.getCustomerId(),
                                 "customerName", event.getCustomerName(),
-                                "total", event.getTotal(), "currency", "CLP",
+                                "total", event.getTotal(), "totalExact", event.getTotal().stripTrailingZeros().toPlainString(), "currency", "CLP",
                                 "confirmedAt", event.getConfirmedAt().toString()),
                         correlation);
                 var confirm = correlation.getFuture().get(3, TimeUnit.SECONDS);

@@ -3,6 +3,7 @@ package com.businessflow.receipt.service;
 import com.businessflow.receipt.model.Receipt;
 import com.businessflow.receipt.integration.BillingIntegrationClient;
 import com.businessflow.receipt.integration.RabbitEventPublisher;
+import com.businessflow.receipt.integration.ReceiptMoney;
 import com.businessflow.receipt.repository.ReceiptRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -49,7 +50,7 @@ public class ReceiptService {
         // A manual request can recover a registered payment, never choose its identity or amount.
         // Omitted fields are allowed; supplied fields must match the authoritative record.
         if ((request.customerId() != null && !request.customerId().equals(source.customerId().toString()))
-                || (request.amount() != null && request.amount().compareTo(BigDecimal.valueOf(source.total())) != 0)
+                || (request.amount() != null && request.amount().compareTo(source.total()) != 0)
                 || (request.currency() != null && !source.currency().equals(request.currency()))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El cliente, importe o moneda no coincide con el pago registrado.");
         }
@@ -75,7 +76,7 @@ public class ReceiptService {
 
     @Transactional
     public void createFromPaymentEvent(long invoiceId, String invoiceNumber, long customerId,
-                                       String customerName, double amount, String currency, Instant confirmedAt) {
+                                       String customerName, BigDecimal amount, String currency, Instant confirmedAt) {
         var receipt = canonicalReceipt(invoiceId, invoiceNumber, customerId, customerName, amount, currency, confirmedAt);
         try {
             var result = findOrInsert(receipt);
@@ -102,7 +103,7 @@ public class ReceiptService {
         if (!Objects.equals(existing.getInvoiceId(), expected.getInvoiceId())
                 || !Objects.equals(existing.getCustomerId(), expected.getCustomerId())
                 || !Objects.equals(existing.getCustomerName(), expected.getCustomerName())
-                || Double.compare(existing.getAmount(), expected.getAmount()) != 0
+                || existing.getAmount() == null || existing.getAmount().compareTo(expected.getAmount()) != 0
                 || !Objects.equals(existing.getCurrency(), expected.getCurrency())
                 || !Objects.equals(existing.getStatus(), expected.getStatus())
                 || !Objects.equals(existing.getNotes(), expected.getNotes())
@@ -115,7 +116,10 @@ public class ReceiptService {
     }
 
     private Receipt canonicalReceipt(long invoiceId, String invoiceNumber, long customerId,
-                                     String customerName, double amount, String currency, Instant confirmedAt) {
+                                     String customerName, BigDecimal amount, String currency, Instant confirmedAt) {
+        if (!ReceiptMoney.isValid(amount)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El importe de pago no pertenece al dominio decimal.");
+        }
         String receiptId = UUID.nameUUIDFromBytes(("businessflow:invoice-paid:" + invoiceId)
                 .getBytes(StandardCharsets.UTF_8)).toString();
         Receipt receipt = new Receipt(Long.toString(invoiceId), Long.toString(customerId), amount, currency,

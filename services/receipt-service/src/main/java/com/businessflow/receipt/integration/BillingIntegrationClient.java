@@ -14,6 +14,7 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.net.SocketTimeoutException;
+import java.math.BigDecimal;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,7 +63,7 @@ public class BillingIntegrationClient {
                     || source.customerId() == null || source.customerId() <= 0
                     || source.invoiceNumber() == null || source.invoiceNumber().isBlank()
                     || source.customerName() == null || source.customerName().isBlank()
-                    || source.total() == null || !Double.isFinite(source.total()) || source.total() <= 0
+                    || !ReceiptMoney.isValid(source.total())
                     || !"CLP".equals(source.currency()) || source.confirmedAt() == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Respuesta de pago incompleta o inválida.");
             }
@@ -85,7 +86,7 @@ public class BillingIntegrationClient {
     }
 
     public record ReceiptSource(Long invoiceId, String invoiceNumber, Long customerId,
-                                String customerName, Double total, String currency, Instant confirmedAt) { }
+                                String customerName, BigDecimal total, String currency, Instant confirmedAt) { }
 
     private boolean isTimeout(Throwable exception) {
         for (Throwable cause = exception; cause != null; cause = cause.getCause()) {

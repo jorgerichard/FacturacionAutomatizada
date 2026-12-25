@@ -383,7 +383,7 @@ def main():
     # Test raw JSON number tokens as well as decimal strings from the browser.
     before = sql("billing_db", "SELECT COUNT(*) FROM billing_invoices;")
     for base in (BFF, GATEWAY):
-        for value in ("0.00001", "1250.50000000000001", "900719925474099.1234", "1000000000000000", "0", "-1"):
+        for value in ("0.00001", "1250.50000000000001", "999999999999999.99991", "1000000000000000", "0", "-1"):
             raw = ('{"customerId":%d,"total":%s}' % (registered, value)).encode()
             request("/invoices", "POST", raw, admin, (400,), base=base)
     assert sql("billing_db", "SELECT COUNT(*) FROM billing_invoices;") == before
@@ -441,6 +441,31 @@ def main():
     assert sql("billing_db", "SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA='billing_db' AND TABLE_NAME IN ('billing_invoices','billing_payment_receipt_outbox') AND COLUMN_NAME='total' AND DATA_TYPE='decimal' AND NUMERIC_PRECISION=19 AND NUMERIC_SCALE=4;") == "2"
     print("QA_MONEY_REPORT_API PASS exact decimal rows, aggregate and current-month collection through gateway and BFF")
     print("QA_BILLING_DECIMAL_RUNTIME PASS both billing amount columns DECIMAL(19,4), runtime API and outbox reconciled")
+
+    # Full DECIMAL domain is now enabled only after both Billing and Receipt are migrated.
+    max_amount = "999999999999999.9999"
+    raw = ('{"customerId":%d,"total":%s}' % (money_customer["id"],max_amount)).encode()
+    maximum = request("/invoices", "POST", raw, admin, (201,), parse_decimal=True)[1]
+    maximum_id = int(maximum["id"])
+    assert maximum["totalExact"] == max_amount and maximum["total"] == Decimal(max_amount)
+    request(f"/invoices/{maximum_id}/payment-status", "PUT", {"paymentStatus":"Pagada"}, admin)
+    def maximum_receipt():
+        assert sql("receipt_db", f"SELECT COUNT(*) FROM receipt_entity WHERE invoice_id='{maximum_id}';") == "1"
+        return True
+    # Waiting for the broker-created receipt before making a manual recovery proves the event path.
+    until_ready(maximum_receipt)
+    assert sql("billing_db", f"SELECT total FROM billing_invoices WHERE id={maximum_id};") == max_amount
+    assert sql("billing_db", f"SELECT total FROM billing_payment_receipt_outbox WHERE invoice_id={maximum_id};") == max_amount
+    assert sql("receipt_db", f"SELECT amount FROM receipt_entity WHERE invoice_id='{maximum_id}';") == max_amount
+    for base in (BFF,GATEWAY):
+        recovered = request("/receipts", "POST", {"invoiceId":str(maximum_id),"amount":max_amount}, admin, (200,), base=base, parse_decimal=True)[1]
+        assert recovered["amountExact"] == max_amount and recovered["amount"] == Decimal(max_amount)
+        request("/receipts", "POST", {"invoiceId":str(maximum_id),"amount":"1000000000000000"}, admin, (409,), base=base)
+        assert request(f"/invoices/{maximum_id}", token=admin, base=base, parse_decimal=True)[1]["total"] == Decimal(max_amount)
+    assert sql("receipt_db", f"SELECT COUNT(*) FROM receipt_entity WHERE invoice_id='{maximum_id}';") == "1"
+    assert sql("receipt_db", "SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA='receipt_db' AND TABLE_NAME='receipt_entity' AND COLUMN_NAME='amount' AND DATA_TYPE='decimal' AND NUMERIC_PRECISION=19 AND NUMERIC_SCALE=4;") == "1"
+    print("QA_RECEIPT_DECIMAL_RUNTIME PASS maximum DECIMAL exact across invoice, RabbitMQ outbox, automatic receipt, BFF/Gateway and idempotent recovery")
+
 
 
 

@@ -757,7 +757,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerId: Number(invoiceForm.customerId),
-          total: invoiceForm.total,
+          total: invoiceForm.total.replace(',', '.'),
         }),
       });
 
@@ -972,7 +972,7 @@ function App() {
       const response = await fetchWithAuth(`/api/invoices/${invoiceId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerId: Number(invoiceEditForm.customerId), total: invoiceEditForm.total }),
+        body: JSON.stringify({ customerId: Number(invoiceEditForm.customerId), total: invoiceEditForm.total.replace(',', '.') }),
       });
 
       if (response?.ok) {
@@ -1631,7 +1631,7 @@ function App() {
                     <option value="">Selecciona un cliente</option>
                     {customers.filter(customer => customer.active !== false).map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
                   </select>
-                  <input disabled={!isAdmin} required type="number" min="0.0001" step="0.0001" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
+                  <input disabled={!isAdmin} required type="text" inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,4})?" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
                   <button disabled={!isAdmin || !customers.some(customer => customer.active !== false)} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin && customers.length > 0 ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin && customers.length > 0 ? 'pointer' : 'not-allowed' }}>Emitir factura</button>
                 </form>
 
@@ -1686,7 +1686,7 @@ function App() {
                                     <option value="">Selecciona un cliente</option>
                                     {customers.filter(customer => customer.active !== false).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
                                   </select>
-                                  <input type="number" min="0.0001" step="0.0001" value={invoiceEditForm.total} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                                  <input type="text" inputMode="decimal" value={invoiceEditForm.total} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                                     <button onClick={() => handleSaveInvoiceEdit(invoice.id)} style={{ border: 'none', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Guardar</button>
                                     <button onClick={handleCancelInvoiceEdit} style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#0f172a', color: '#e2e8f0', cursor: 'pointer' }}>Cancelar</button>

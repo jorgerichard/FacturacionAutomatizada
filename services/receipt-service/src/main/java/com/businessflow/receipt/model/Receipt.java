@@ -22,8 +22,8 @@ public class Receipt {
     private String customerId;
     @Column(name = "customer_name")
     private String customerName;
-    @Column(nullable = false)
-    private double amount;
+    @Column(nullable = false, precision = 19, scale = 4)
+    private BigDecimal amount;
     private String currency;
     private String status;
     private String notes;
@@ -39,7 +39,7 @@ public class Receipt {
         this.status = "PENDING";
     }
 
-    public Receipt(String invoiceId, String customerId, double amount, String currency, String notes) {
+    public Receipt(String invoiceId, String customerId, BigDecimal amount, String currency, String notes) {
         this();
         this.invoiceId = invoiceId;
         this.customerId = customerId;
@@ -56,12 +56,12 @@ public class Receipt {
     public void setCustomerId(String customerId) { this.customerId = customerId; }
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
-    public double getAmount() { return amount; }
+    public BigDecimal getAmount() { return amount; }
     @JsonProperty(value = "amountExact", access = JsonProperty.Access.READ_ONLY)
     public String getAmountExact() {
-        return Double.isFinite(amount) ? BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString() : null;
+        return amount == null ? null : amount.stripTrailingZeros().toPlainString();
     }
-    public void setAmount(double amount) { this.amount = amount; }
+    public void setAmount(BigDecimal amount) { this.amount = amount; }
     public String getCurrency() { return currency; }
     public void setCurrency(String currency) { this.currency = currency; }
     public String getStatus() { return status; }
