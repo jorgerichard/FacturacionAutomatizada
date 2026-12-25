@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react';
+import { formatClp } from './exactMoney.mjs';
 
 const categories = ['Todos', 'Pagada', 'Pendiente', 'Vencida', 'Sin vencimiento válido'];
-function amount(value) {
-  return value == null ? 'No disponible' : '$' + Number(value).toLocaleString('es-CL', { maximumFractionDigits: 4 });
-}
+
 export default function InvoiceCommercialReport({ customers, fetchWithAuth, initialFilters }) {
   const [filters, setFilters] = useState(() => ({ ...initialFilters(), basis: 'Emision' }));
   const [report, setReport] = useState(null);
@@ -70,11 +69,11 @@ export default function InvoiceCommercialReport({ customers, fetchWithAuth, init
       {report && <>
         <p>Período: {report.from} al {report.to} · Estados actuales al {report.asOf}</p>
         <p aria-label="Total documental del período">{report.basis === 'Pago' ? 'Cobrado (primer pago)' : 'Facturado interno (importe actual)'}:
-          {' '}{report.total.count} · {amount(report.total.knownAmount)}
+          {' '}{report.total.count} · {formatClp(report.total.knownAmountExact)}
           {report.total.invalidAmountCount > 0 && ' (parcial: ' + report.total.invalidAmountCount + ' montos inválidos)'}</p>
         {report.basis === 'Emision' && categories.slice(1).map(state => {
           const total = report.byStatus[state];
-          return <p key={state}>{state}: {total.count} · {amount(total.knownAmount)}
+          return <p key={state}>{state}: {total.count} · {formatClp(total.knownAmountExact)}
             {total.invalidAmountCount ? ' (parcial: ' + total.invalidAmountCount + ' montos inválidos)' : ''}</p>;
         })}
         <p>Sin fecha verificable para el cliente seleccionado (excluidos, cualquier estado aplicable y período): {report.undatedCount}</p>
@@ -87,7 +86,7 @@ export default function InvoiceCommercialReport({ customers, fetchWithAuth, init
           <tbody>{report.rows.map(row => <tr key={row.invoiceId}><td>{row.number}</td><td>{row.customerName || 'Sin cliente registrado'}</td>
             <td>{new Date(row.date).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</td>
             {report.basis === 'Emision' && <td>{row.dueDate || 'Sin fecha'}</td>}<td>{row.collectionStatus}</td>
-            <td>{amount(row.amount)}</td></tr>)}</tbody>
+            <td>{formatClp(row.amountExact)}</td></tr>)}</tbody>
         </table></div> : <p>No hay documentos con fecha registrada para estos filtros.</p>}
         <p>Página {report.page + 1} · {report.totalRows} registros</p>
         <button type="button" disabled={report.page === 0 || loading} onClick={() => load(report.page - 1, report)}>Anterior documentos</button>

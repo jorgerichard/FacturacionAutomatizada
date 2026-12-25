@@ -1,6 +1,7 @@
 package com.businessflow.billing.service;
 
 import com.businessflow.billing.entity.InvoiceEntity;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.businessflow.billing.entity.PaymentReceiptEvent;
 import com.businessflow.billing.repository.InvoiceRepository;
 import com.businessflow.billing.repository.PaymentReceiptEventRepository;
@@ -88,6 +89,9 @@ public class InvoiceReportService {
 
     public record Row(Long invoiceId, String number, Long customerId, String customerName, String date,
                       String dueDate, String collectionStatus, BigDecimal amount, Long saleOrderId) {
+        @JsonProperty("amountExact")
+        public String amountExact() { return amount == null ? null : amount.stripTrailingZeros().toPlainString(); }
+
         static Row issued(InvoiceEntity i, LocalDate today) {
             return new Row(i.getId(), i.getNumber(), i.getCustomerId(), i.getCustomerName(),
                     i.getIssuedAt().toInstant(ZoneOffset.UTC).toString(), i.getDueDate(),
@@ -101,6 +105,9 @@ public class InvoiceReportService {
     }
 
     public record Totals(long count, BigDecimal knownAmount, long invalidAmountCount) {
+        @JsonProperty("knownAmountExact")
+        public String knownAmountExact() { return knownAmount.stripTrailingZeros().toPlainString(); }
+
         Totals add(Row row) {
             return new Totals(count + 1, knownAmount.add(row.amount() == null ? BigDecimal.ZERO : row.amount()),
                     invalidAmountCount + (row.amount() == null ? 1 : 0));

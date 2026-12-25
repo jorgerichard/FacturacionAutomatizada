@@ -1084,6 +1084,81 @@ try {
     assert.ok((await operatorPage.locator('[aria-label="Total documental del período"]').innerText()).includes('Cobrado'));
     console.log('QA_HU17_DOCUMENT_UI PASS operator consulted issued receipts separately from first registered payments');
 
+    // Individually representable invoice amounts sum to a value a JS Number cannot preserve.
+    const precisionCustomer = await api('/customers', {method:'POST', token,
+      data:{name:'Cliente precisión documental QA',rut:'7-8',email:'money-qa@example.test'}});
+    const beforePrecision = await api('/dashboard', {token});
+    const moneyInvoices = [];
+    for (const total of ['999999999999999', '0.9999']) {
+      const row = await api('/invoices', {method:'POST', token, data:{customerId:precisionCustomer.id,total}});
+      assert.equal(row.totalExact,total);
+      await api('/invoices/' + row.id + '/payment-status', {method:'PUT',token,data:{paymentStatus:'Pagada'}});
+      moneyInvoices.push(row);
+    }
+    const scaled = value => {
+      assert.match(value,/^\d+(\.\d{1,4})?$/);
+      const [integer, fraction = ''] = value.split('.');
+      return BigInt(integer) * 10000n + BigInt(fraction.padEnd(4,'0'));
+    };
+    const expectedAggregate = '999999999999999.9999';
+    const expectedLabel = '$999.999.999.999.999,9999';
+    const afterPrecision = await api('/dashboard',{token});
+    assert.equal(scaled(afterPrecision.collectedThisMonthExact),
+      scaled(beforePrecision.collectedThisMonthExact) + scaled(expectedAggregate));
+    await operatorPage.reload();
+    const exactNav = operatorPage.getByRole('navigation');
+    const collectedCard = operatorPage.locator('article').filter({has:operatorPage.getByText('Cobrado este mes',{exact:true})});
+    const [whole, fraction = ''] = afterPrecision.collectedThisMonthExact.split('.');
+    const dashboardLabel = '
+
+    await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
+    await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
+    assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);
+  }
+} finally {
+  if (browser) await browser.close();
+  vite.kill();
+}
+ + BigInt(whole).toLocaleString('es-CL') + (fraction ? ',' + fraction : '');
+    await collectedCard.getByText(dashboardLabel,{exact:true}).waitFor();
+    await exactNav.getByRole('button',{name:/Reportes/}).click();
+    const exactCustomer = operatorPage.getByRole('combobox',{name:'Cliente documental'});
+    await exactCustomer.selectOption(String(precisionCustomer.id));
+    for (const basis of ['Emision','Pago']) {
+      await operatorPage.getByRole('combobox',{name:'Tipo de reporte documental'}).selectOption(basis);
+      const [response] = await Promise.all([
+        operatorPage.waitForResponse(r=>r.url().includes('/api/invoices/report?') && r.request().method()==='GET'),
+        operatorPage.getByRole('button',{name:'Consultar facturas y cobros'}).click()
+      ]);
+      assert.equal(response.status(),200);
+      const report = await response.json();
+      assert.equal(report.total.knownAmountExact,expectedAggregate);
+      assert.equal(report.total.count,2);
+      await retry(async () => (await operatorPage.locator('[aria-label="Total documental del período"]').innerText()).includes(expectedLabel), 'Exact aggregate not rendered');
+      await rowWith(operatorPage,moneyInvoices[0].number).getByText('$999.999.999.999.999',{exact:true}).waitFor();
+      await rowWith(operatorPage,moneyInvoices[1].number).getByText('$0,9999',{exact:true}).waitFor();
+    }
+    await saveEvidence(operatorPage,'reporte-monto-exacto.png');
+    const low = moneyInvoices[1];
+    const receiptPrecision = await retry(async()=> (await api('/receipts',{token})).find(r=>String(r.invoiceId)===String(low.id)),
+      'Precise payment receipt did not arrive');
+    assert.equal(receiptPrecision.amountExact,'0.9999');
+    for (const [path, label] of [
+      ['/invoices/'+moneyInvoices[0].id+'/pdf','999.999.999.999.999'],
+      ['/invoices/'+low.id+'/pdf','0,9999'], ['/receipts/'+receiptPrecision.id+'/pdf','0,9999']
+    ]) {
+      const response = await fetch('http://127.0.0.1:8090/api'+path,{headers:{Authorization:'Bearer '+operatorToken},
+        signal:AbortSignal.timeout(8000)});
+      assert.equal(response.status,200);
+      const extracted = spawnSync('pdftotext',['-','-'],{input:Buffer.from(await response.arrayBuffer()),encoding:'utf8'});
+      assert.ifError(extracted.error);
+      assert.equal(extracted.status,0);
+      assert.ok(extracted.stdout.includes(label),'Exact decimal absent from PDF: '+label);
+    }
+    assert.equal((await captured()).length,2,'Precision test must not send mail');
+    console.log('QA_MONEY_REPORT_UI PASS exact aggregate, issuance/payment rows, dashboard and PDF amounts');
+
+
     await operatorPage.getByRole('navigation').getByRole('button', { name: /Ventas/ }).click();
     await operatorPage.getByRole('heading', { name: 'Órdenes de venta' }).waitFor();
     assert.equal(await operatorPage.getByRole('button', { name: 'Crear nueva orden' }).count(), 0);

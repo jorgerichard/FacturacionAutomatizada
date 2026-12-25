@@ -6,6 +6,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.UUID;
 
 @Entity
@@ -55,6 +57,10 @@ public class Receipt {
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
     public double getAmount() { return amount; }
+    @JsonProperty(value = "amountExact", access = JsonProperty.Access.READ_ONLY)
+    public String getAmountExact() {
+        return Double.isFinite(amount) ? BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString() : null;
+    }
     public void setAmount(double amount) { this.amount = amount; }
     public String getCurrency() { return currency; }
     public void setCurrency(String currency) { this.currency = currency; }

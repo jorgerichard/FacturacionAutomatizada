@@ -3,6 +3,7 @@ import { buildApiUrl } from './api';
 import { downloadBusinessPdf } from './documentDownload';
 import DocumentMailButton from './DocumentMailButton';
 import InvoiceCommercialReport from './InvoiceCommercialReport';
+import { formatClp, formatDecimal } from './exactMoney.mjs';
 
 const initialOrder = { customerName: '', customerId: '', productId: '', quantity: '1', status: 'Borrador' };
 
@@ -159,7 +160,7 @@ function App() {
     return matchesQuery && matchesStatus;
   });
 
-  const collectedAmount = dashboard?.collectedThisMonth;
+  const collectedAmount = formatDecimal(dashboard?.collectedThisMonthExact);
   const collections = invoices.filter((invoice) => invoice.paymentStatus !== 'Pagada');
   const filteredCollections = collections.filter((item) => {
     const query = collectionSearch.toLowerCase().trim();
@@ -194,10 +195,9 @@ function App() {
     },
     {
       label: 'Cobrado este mes',
-      value: Number.isFinite(collectedAmount)
-        ? '$' + collectedAmount.toLocaleString('es-CL', { maximumFractionDigits: 4 }) : 'No disponible',
+      value: collectedAmount === null ? 'No disponible' : '$' + collectedAmount,
       tone: '#7c3aed',
-      subtitle: !Number.isFinite(collectedAmount) ? 'Facturación no informó el total'
+      subtitle: collectedAmount === null ? 'Facturación no informó el total'
         : `Facturas pagadas con registro de pago · Hora de Chile${dashboard.paidWithoutRegisteredDate > 0
           ? ` · Sin fecha: ${dashboard.paidWithoutRegisteredDate} fuera del cálculo` : ''}`,
     },
@@ -959,7 +959,7 @@ function App() {
 
   const handleStartInvoiceEdit = (invoice) => {
     setEditingInvoiceId(invoice.id);
-    setInvoiceEditForm({ customerId: String(invoice.customerId ?? ''), total: String(invoice.total) });
+    setInvoiceEditForm({ customerId: String(invoice.customerId ?? ''), total: invoice.totalExact ?? '' });
   };
 
   const handleCancelInvoiceEdit = () => {
@@ -1702,7 +1702,7 @@ function App() {
                                 <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: invoice.paymentStatus === 'Pagada' ? '#dcfce7' : '#fef3c7', color: invoice.paymentStatus === 'Pagada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.collectionStatus || invoice.paymentStatus}</span>
                               </td>
                               <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate}</td>
-                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
+                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{formatClp(invoice.totalExact)}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
                                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                                   {invoice.saleOrderId == null && invoice.paymentStatus !== 'Pagada' && !invoice.paymentRegistered && <button disabled={!isAdmin} onClick={() => handleStartInvoiceEdit(invoice)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>}
@@ -1789,7 +1789,7 @@ function App() {
                                 <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: isOverdue ? '#fee2e2' : '#fef3c7', color: isOverdue ? '#b91c1c' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.collectionStatus || 'Sin vencimiento válido'}</span>
                               </td>
                               <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate || 'Sin fecha'}</td>
-                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
+                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{formatClp(invoice.totalExact)}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
                                 {isAdmin && <button onClick={() => handleUpdatePaymentStatus(invoice.id, 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>Marcar pagada</button>}
                               </td>
@@ -1901,7 +1901,7 @@ function App() {
                             <td style={{ padding: '0.85rem 1rem', fontWeight: 600 }}>{receipt.id}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{receipt.invoiceId}</td>
                             <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{receipt.customerId}</td>
-                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{receipt.amount} {receipt.currency}</td>
+                            <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>{formatDecimal(receipt.amountExact) ?? 'No disponible'} {receipt.currency}</td>
                             <td style={{ padding: '0.85rem 1rem' }}>
                               <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: receipt.status === 'VALIDATED' ? '#dcfce7' : '#fef3c7', color: receipt.status === 'VALIDATED' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{receipt.status}</span>
                             </td>

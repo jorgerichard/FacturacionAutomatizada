@@ -23,6 +23,16 @@ class BusinessInvoiceLayoutTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
+    void exactDecimalProjectionTakesPrecedenceOverRoundedNumericField() throws IOException {
+        var data = invoice("FAC-QA-EXACTO", "Cliente QA", "Pagada").put("total", 1000000000000000d)
+                .put("totalExact", "999999999999999.9999");
+        try (PDDocument pdf = Loader.loadPDF(renderer.invoice(data))) {
+            assertThat(new PDFTextStripper().getText(pdf)).contains("999.999.999.999.999,9999")
+                    .doesNotContain("1.000.000.000.000.000");
+        }
+    }
+
+    @Test
     void rendersPaidAndPendingWithRecordedFieldsAndExportsSyntheticPreviews() throws IOException {
         assertInvoice("FAC-QA-001", "Comercial Cordillera de Prueba SpA", "Pendiente", "factura-interna-pendiente");
         assertInvoice("FAC-QA-002", "Servicios Andinos de Prueba SpA", "Pagada", "factura-interna-pagada");

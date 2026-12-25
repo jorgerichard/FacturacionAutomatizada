@@ -21,6 +21,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.text.NumberFormat;
+import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,9 +63,10 @@ public class BusinessDocumentPdf {
             float width = page.getMediaBox().getWidth();
             float left = 42, right = width - left, bodyWidth = right - left;
             String payment = value(data, "paymentStatus");
-            String amount = amount(data.path("total"));
+            BigDecimal exactTotal = decimalAmount(data, "total");
+            String amount = amount(exactTotal);
             if (!"Sin registro".equals(amount)) {
-                if (amount.length() > 40) amount = data.path("total").decimalValue().stripTrailingZeros().toEngineeringString();
+                if (amount.length() > 40) amount = exactTotal.stripTrailingZeros().toEngineeringString();
                 amount = "$" + amount;
             }
             try (var out = new PDPageContentStream(document, page)) {
@@ -227,9 +229,10 @@ public class BusinessDocumentPdf {
         String registered = date(value(data, "createdAt"));
         String status = receiptStatus(value(data, "status"));
         String currency = value(data, "currency");
-        String printedAmount = amount(data.path("amount"));
-        if (printedAmount.length() > 40 && data.path("amount").isNumber()) {
-            printedAmount = data.path("amount").decimalValue().stripTrailingZeros().toEngineeringString();
+        BigDecimal exactReceiptAmount = decimalAmount(data, "amount");
+        String printedAmount = amount(exactReceiptAmount);
+        if (printedAmount.length() > 40 && exactReceiptAmount != null) {
+            printedAmount = exactReceiptAmount.stripTrailingZeros().toEngineeringString();
         }
         String total = "Sin registro".equals(printedAmount) || "Sin registro".equals(currency)
                 ? printedAmount : printedAmount + " " + currency;
@@ -340,14 +343,24 @@ public class BusinessDocumentPdf {
                 ? data.path(key).asText() : "Sin registro";
     }
 
-    private static String amount(JsonNode node) {
-        if (!node.isNumber()) {
-            return "Sin registro";
+    private static BigDecimal decimalAmount(JsonNode data, String field) {
+        JsonNode exact = data.path(field + "Exact");
+        if (!exact.isMissingNode()) {
+            if (!exact.isTextual() || exact.asText().length() > 400
+                    || !exact.asText().matches("-?[0-9]+(\\.[0-9]+)?")) return null;
+            return new BigDecimal(exact.asText());
         }
+        // Older source contracts and test fixtures have only the numerical field.
+        JsonNode legacy = data.path(field);
+        return legacy.isNumber() ? legacy.decimalValue() : null;
+    }
+
+    private static String amount(BigDecimal value) {
+        if (value == null) return "Sin registro";
         NumberFormat format = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CL"));
-        format.setMaximumFractionDigits(Math.max(2, node.decimalValue().scale()));
-        format.setMinimumFractionDigits(node.decimalValue().stripTrailingZeros().scale() > 0 ? 2 : 0);
-        return format.format(node.decimalValue());
+        format.setMaximumFractionDigits(Math.max(2, value.scale()));
+        format.setMinimumFractionDigits(value.stripTrailingZeros().scale() > 0 ? 2 : 0);
+        return format.format(value);
     }
 
     private static String date(String value) {

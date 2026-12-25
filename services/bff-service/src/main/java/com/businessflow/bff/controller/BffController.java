@@ -1,6 +1,7 @@
 package com.businessflow.bff.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -155,14 +156,21 @@ public class BffController {
             }
             JsonNode summary = values.getT4().body();
             Long undated = readCount(summary, "paidWithoutRegisteredDate");
-            BigDecimal collected = summary != null && summary.path("collectedThisMonth").isNumber()
-                    && undated != null ? summary.path("collectedThisMonth").decimalValue() : null;
+            BigDecimal collected = undated == null ? null : exactCollected(summary);
             return ResponseEntity.ok((Object) new DashboardSummary(
                     readCount(values.getT1().body(), "count"),
                     readCount(values.getT2().body(), "productsCount"),
                     readCount(values.getT3().body(), "count"), null,
                     collected != null && collected.signum() >= 0 ? collected : null, undated));
         });
+    }
+
+    private static BigDecimal exactCollected(JsonNode summary) {
+        if (summary == null) return null;
+        JsonNode exact = summary.path("collectedThisMonthExact");
+        if (!exact.isTextual() || exact.asText().length() > 400
+                || !exact.asText().matches("[0-9]+(\\.[0-9]+)?")) return null;
+        return new BigDecimal(exact.asText());
     }
 
     private static Long readCount(JsonNode body, String field) {
@@ -196,7 +204,12 @@ public class BffController {
 
     public record DashboardSummary(Long customersCount, Long productsCount, Long pendingInvoicesCount,
                                    Double monthlySales, BigDecimal collectedThisMonth,
-                                   Long paidWithoutRegisteredDate) {}
+                                   Long paidWithoutRegisteredDate) {
+        @JsonProperty("collectedThisMonthExact")
+        public String collectedThisMonthExact() {
+            return collectedThisMonth == null ? null : collectedThisMonth.stripTrailingZeros().toPlainString();
+        }
+    }
 
     @GetMapping("/inventory")
     public Mono<ResponseEntity<Object>> inventory(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
@@ -354,7 +367,7 @@ public class BffController {
     }
 
     @GetMapping("/invoices/report")
-    public Mono<ResponseEntity<Object>> invoiceReport(
+    public Mono<ResponseEntity<String>> invoiceReport(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam String from, @RequestParam String to,
             @RequestParam(defaultValue = "0") Long customerId,
@@ -367,7 +380,7 @@ public class BffController {
                 .uri("http://gateway-service:8080/api/invoices/report?from={from}&to={to}&customerId={customerId}&basis={basis}&status={status}&page={page}",
                         from, to, customerId, basis, status, page)
                 .headers(httpHeaders -> httpHeaders.addAll(headers))
-                .exchangeToMono(response -> response.toEntity(Object.class));
+                .exchangeToMono(response -> response.toEntity(String.class));
     }
 
     @GetMapping("/invoices")

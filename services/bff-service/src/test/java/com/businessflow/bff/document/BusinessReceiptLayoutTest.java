@@ -23,6 +23,16 @@ class BusinessReceiptLayoutTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
+    void exactDecimalProjectionTakesPrecedenceOverRoundedNumericField() throws IOException {
+        var data = fixture("VALIDATED").put("amount", 1000000000000000d)
+                .put("amountExact", "999999999999999.9999");
+        try (PDDocument pdf = Loader.loadPDF(new BusinessDocumentPdf().receipt(data))) {
+            assertThat(new PDFTextStripper().getText(pdf)).contains("999.999.999.999.999,9999")
+                    .doesNotContain("1.000.000.000.000.000");
+        }
+    }
+
+    @Test
     void independentRendersOfUnchangedVisibleDataAreIdenticalAndARealChangeUpdatesThePdf() throws Exception {
         var first = fixture("VALIDATED");
         var second = first.deepCopy();

@@ -1,6 +1,7 @@
 """M3 master-data and basic role contract on disposable MySQL; never use real data."""
 import concurrent.futures
 import json
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import os
@@ -13,7 +14,7 @@ PROJECT = "businessflow-master-data-ci"
 BFF = "http://127.0.0.1:8090/api"
 GATEWAY = "http://127.0.0.1:8080/api"
 
-def request(path, method="GET", payload=None, token=None, expected=(200,), base=BFF):
+def request(path, method="GET", payload=None, token=None, expected=(200,), base=BFF, parse_decimal=False):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -29,7 +30,7 @@ def request(path, method="GET", payload=None, token=None, expected=(200,), base=
     assert code in expected, f"{method} {path}: expected {expected}, got {code}"
     if code >= 400 or not raw:
         return code, None
-    return code, json.loads(raw)
+    return code, json.loads(raw, parse_float=Decimal) if parse_decimal else json.loads(raw)
 
 def login(name, password):
     return request("/auth/login", "POST", {"username": name, "password": password})[1]["token"]
@@ -309,6 +310,7 @@ def main():
     assert partial["totalRows"] == 4 and partial["total"]["knownAmount"] == 630
     assert partial["total"]["invalidAmountCount"] == 1
     assert next(r for r in partial["rows"] if r["invoiceId"] == unknown_due["id"])["amount"] is None
+    assert next(r for r in partial["rows"] if r["invoiceId"] == unknown_due["id"])["amountExact"] is None
     sql("billing_db", f"UPDATE billing_invoices SET total=400 WHERE id={int(unknown_due['id'])};")
     print("QA_HU17_DOCUMENTS PASS distinct issue/payment dates, Chile midnight, overdue/today/invalid due, customer and role filters, undated legacy, no double payment, partial amount identified")
 
@@ -412,6 +414,32 @@ def main():
     assert sql("billing_db", f"SELECT COUNT(*) FROM billing_payment_receipt_outbox WHERE invoice_id={legacy_money_id};") == "0"
     assert request(f"/invoices/{legacy_money_id}", token=admin)[1]["paymentStatus"] == "Pendiente"
     print("QA_MONEY_PRECISION PASS raw numeric and text inputs, exact four decimals across MySQL invoice/payment/receipt, no silent rounding or legacy invalid payment")
+
+    # Two allowed invoice values exceed JavaScript's precision when combined.
+    money_customer = request("/customers", "POST", {"name":"Cliente precisión QA","rut":"7-8","email":"precision@example.test"}, admin, (201,))[1]
+    before = request("/dashboard", token=admin, parse_decimal=True)[1]
+    baseline = Decimal(before["collectedThisMonthExact"])
+    total_exact = Decimal("999999999999999.9999")
+    money_ids = []
+    for value in ("999999999999999", "0.9999"):
+        row = request("/invoices", "POST", {"customerId":money_customer["id"], "total":value}, admin, (201,))[1]
+        assert row["totalExact"] == value
+        money_ids.append(row["id"])
+        request(f"/invoices/{row['id']}/payment-status", "PUT", {"paymentStatus":"Pagada"}, admin)
+    day = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+    report_path = f"/invoices/report?from={day}&to={day}&customerId={money_customer['id']}"
+    for base in (BFF, GATEWAY):
+        for basis in ("Emision", "Pago"):
+            report = request(report_path + f"&basis={basis}", token=user, base=base, parse_decimal=True)[1]
+            assert report["total"]["count"] == 2
+            assert Decimal(report["total"]["knownAmountExact"]) == report["total"]["knownAmount"] == total_exact
+            assert report["byStatus"]["Pagada"]["knownAmountExact"] == str(total_exact)
+            assert {r["invoiceId"] for r in report["rows"]} == set(money_ids)
+            assert {r["amountExact"] for r in report["rows"]} == {"999999999999999", "0.9999"}
+    dashboard = request("/dashboard", token=admin, parse_decimal=True)[1]
+    assert Decimal(dashboard["collectedThisMonthExact"]) == dashboard["collectedThisMonth"] == baseline + total_exact
+    print("QA_MONEY_REPORT_API PASS exact decimal rows, aggregate and current-month collection through gateway and BFF")
+
 
 
 
