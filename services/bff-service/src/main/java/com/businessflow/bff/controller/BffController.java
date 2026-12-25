@@ -21,6 +21,9 @@ import java.util.Objects;
 @RequestMapping("/api")
 public class BffController {
 
+    public record InvoiceAmountRequest(Long customerId, BigDecimal total) { }
+    public record ReceiptRecoveryRequest(String invoiceId, String customerId, BigDecimal amount, String currency) { }
+
     private final WebClient webClient = WebClient.builder().build();
 
     @GetMapping("/health")
@@ -410,7 +413,7 @@ public class BffController {
 
     @PostMapping("/invoices")
     public Mono<ResponseEntity<Object>> createInvoice(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-                                                      @RequestBody Object body) {
+                                                      @RequestBody InvoiceAmountRequest body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -437,7 +440,7 @@ public class BffController {
 
     @PostMapping("/receipts")
     public Mono<ResponseEntity<Object>> createReceipt(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-                                                      @RequestBody Object body) {
+                                                      @RequestBody ReceiptRecoveryRequest body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
@@ -453,7 +456,7 @@ public class BffController {
     @PutMapping("/invoices/{id}")
     public Mono<ResponseEntity<Object>> updateInvoice(@PathVariable Long id,
                                                       @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-                                                      @RequestBody Object body) {
+                                                      @RequestBody InvoiceAmountRequest body) {
         HttpHeaders headers = new HttpHeaders();
         if (authorization != null && !authorization.isBlank()) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);

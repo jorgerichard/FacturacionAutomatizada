@@ -1,4 +1,6 @@
 package com.businessflow.billing.dto;
 
-public record InvoiceCreateRequest(Long customerId, Double total) {
+import java.math.BigDecimal;
+
+public record InvoiceCreateRequest(Long customerId, BigDecimal total) {
 }

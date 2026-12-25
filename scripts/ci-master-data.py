@@ -17,7 +17,7 @@ def request(path, method="GET", payload=None, token=None, expected=(200,), base=
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    data = None if payload is None else json.dumps(payload).encode()
+    data = None if payload is None else payload if isinstance(payload, bytes) else json.dumps(payload).encode()
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
@@ -376,6 +376,43 @@ def main():
     assert request(customer_path + "/active", "PUT", {"active":True}, admin)[1]["id"] == registered
     assert request("/invoices", "POST", {"customerId":registered,"total":900}, admin, (201,))[1]["customerId"] == registered
     print("QA_CUSTOMER_ARCHIVE PASS immutable RUT, archive preserves cross-service identity, new operations blocked, roles and reactivation")
+
+    # Monetary inputs must survive the BFF and Billing without binary rounding.
+    # Test raw JSON number tokens as well as decimal strings from the browser.
+    before = sql("billing_db", "SELECT COUNT(*) FROM billing_invoices;")
+    for base in (BFF, GATEWAY):
+        for value in ("0.00001", "1250.50000000000001", "900719925474099.1234", "1000000000000000", "0", "-1"):
+            raw = ('{"customerId":%d,"total":%s}' % (registered, value)).encode()
+            request("/invoices", "POST", raw, admin, (400,), base=base)
+    assert sql("billing_db", "SELECT COUNT(*) FROM billing_invoices;") == before
+    precise = request("/invoices", "POST", {"customerId":registered,"total":"24.5678"}, admin, (201,))[1]
+    precise_id = int(precise["id"])
+    precise_path = f"/invoices/{precise_id}"
+    assert precise["total"] == 24.5678
+    for base in (BFF, GATEWAY):
+        raw = ('{"customerId":%d,"total":24.567800000000001}' % registered).encode()
+        request(precise_path, "PUT", raw, admin, (400,), base=base)
+    assert request(precise_path, token=admin)[1]["total"] == 24.5678
+    assert sql("billing_db", f"SELECT CAST(total AS DECIMAL(19,4)) FROM billing_invoices WHERE id={precise_id};") == "24.5678"
+    request(precise_path + "/payment-status", "PUT", {"paymentStatus":"Pagada"}, admin)
+    assert sql("billing_db", f"SELECT CAST(total AS DECIMAL(19,4)) FROM billing_payment_receipt_outbox WHERE invoice_id={precise_id};") == "24.5678"
+    def receipt_persisted():
+        assert sql("receipt_db", f"SELECT COUNT(*) FROM receipt_entity WHERE invoice_id='{precise_id}';") == "1"
+        return True
+    until_ready(receipt_persisted)
+    assert sql("receipt_db", f"SELECT CAST(amount AS DECIMAL(19,4)) FROM receipt_entity WHERE invoice_id='{precise_id}';") == "24.5678"
+    for base in (BFF, GATEWAY):
+        raw = ('{"invoiceId":"%d","amount":24.567800000000001}' % precise_id).encode()
+        request("/receipts", "POST", raw, admin, (409,), base=base)
+    assert sql("receipt_db", f"SELECT COUNT(*) FROM receipt_entity WHERE invoice_id='{precise_id}';") == "1"
+    legacy_money = new_invoice(registered, 100)
+    legacy_money_id = int(legacy_money["id"])
+    sql("billing_db", f"UPDATE billing_invoices SET total=0.00001 WHERE id={legacy_money_id};")
+    request(f"/invoices/{legacy_money_id}/payment-status", "PUT", {"paymentStatus":"Pagada"}, admin, (400,))
+    assert sql("billing_db", f"SELECT COUNT(*) FROM billing_payment_receipt_outbox WHERE invoice_id={legacy_money_id};") == "0"
+    assert request(f"/invoices/{legacy_money_id}", token=admin)[1]["paymentStatus"] == "Pendiente"
+    print("QA_MONEY_PRECISION PASS raw numeric and text inputs, exact four decimals across MySQL invoice/payment/receipt, no silent rounding or legacy invalid payment")
+
 
 
 

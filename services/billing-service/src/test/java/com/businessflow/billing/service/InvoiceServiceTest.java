@@ -58,7 +58,7 @@ class InvoiceServiceTest {
         InvoiceSequenceEntity sequence = new InvoiceSequenceEntity("invoice", 12L);
         when(sequenceRepository.findByNameForUpdate("invoice")).thenReturn(Optional.of(sequence));
 
-        var response = invoiceService.createInvoice(new InvoiceCreateRequest(7L, 1250.0));
+        var response = invoiceService.createInvoice(new InvoiceCreateRequest(7L, new BigDecimal("1250.0")));
 
         assertEquals("FAC-00012", response.number());
         assertEquals(13L, sequence.getNextValue());
@@ -189,7 +189,7 @@ class InvoiceServiceTest {
             assertEquals(state, current.paymentStatus());
             assertEquals(org.springframework.http.HttpStatus.CONFLICT,
                     assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
-                        () -> invoiceService.updateInvoice(42L, new InvoiceCreateRequest(8L, 9000.0))).status());
+                        () -> invoiceService.updateInvoice(42L, new InvoiceCreateRequest(8L, new BigDecimal("9000.0")))).status());
             assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
                     () -> invoiceService.deleteInvoice(42L));
             assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
@@ -209,7 +209,7 @@ class InvoiceServiceTest {
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
                 () -> invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pendiente")));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
-                () -> invoiceService.updateInvoice(42L, new InvoiceCreateRequest(7L, 5000.0)));
+                () -> invoiceService.updateInvoice(42L, new InvoiceCreateRequest(7L, new BigDecimal("5000.0"))));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.deleteInvoice(42L));
 
         var event = new PaymentReceiptEvent(invoice);
@@ -250,7 +250,7 @@ class InvoiceServiceTest {
         when(customerClient.findById(7L)).thenReturn(new CustomerIntegrationClient.Customer(
                 7L, "Cliente archivado", "1-9", "cliente@example.test", false));
         var rejected = assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
-                () -> invoiceService.createInvoice(new InvoiceCreateRequest(7L, 1250.0)));
+                () -> invoiceService.createInvoice(new InvoiceCreateRequest(7L, new BigDecimal("1250.0"))));
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, rejected.status());
         verifyNoInteractions(invoiceRepository, sequenceRepository, eventPublisher, paymentEvents);
     }

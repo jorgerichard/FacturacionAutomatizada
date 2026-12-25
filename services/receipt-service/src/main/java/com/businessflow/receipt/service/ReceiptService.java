@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import com.businessflow.receipt.integration.BillingIntegrationClient.ReceiptSource;
 import java.util.Objects;
+import java.math.BigDecimal;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -41,14 +42,14 @@ public class ReceiptService {
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    public record ManualRequest(String invoiceId, String customerId, Double amount, String currency) { }
+    public record ManualRequest(String invoiceId, String customerId, BigDecimal amount, String currency) { }
 
     public Creation create(ManualRequest request) {
         var source = billingIntegrationClient.requireReceiptSource(request.invoiceId());
         // A manual request can recover a registered payment, never choose its identity or amount.
         // Omitted fields are allowed; supplied fields must match the authoritative record.
         if ((request.customerId() != null && !request.customerId().equals(source.customerId().toString()))
-                || (request.amount() != null && Double.compare(request.amount(), source.total()) != 0)
+                || (request.amount() != null && request.amount().compareTo(BigDecimal.valueOf(source.total())) != 0)
                 || (request.currency() != null && !source.currency().equals(request.currency()))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El cliente, importe o moneda no coincide con el pago registrado.");
         }

@@ -757,7 +757,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerId: Number(invoiceForm.customerId),
-          total: Number(invoiceForm.total),
+          total: invoiceForm.total,
         }),
       });
 
@@ -972,7 +972,7 @@ function App() {
       const response = await fetchWithAuth(`/api/invoices/${invoiceId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerId: Number(invoiceEditForm.customerId), total: Number(invoiceEditForm.total) }),
+        body: JSON.stringify({ customerId: Number(invoiceEditForm.customerId), total: invoiceEditForm.total }),
       });
 
       if (response?.ok) {
@@ -1631,7 +1631,7 @@ function App() {
                     <option value="">Selecciona un cliente</option>
                     {customers.filter(customer => customer.active !== false).map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.rut})</option>)}
                   </select>
-                  <input disabled={!isAdmin} required type="number" min="0.01" step="0.01" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
+                  <input disabled={!isAdmin} required type="number" min="0.0001" step="0.0001" value={invoiceForm.total} onChange={(event) => setInvoiceForm({ ...invoiceForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.8rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: !isAdmin ? '#1f2937' : '#0f172a', color: '#e2e8f0' }} />
                   <button disabled={!isAdmin || !customers.some(customer => customer.active !== false)} type="submit" style={{ border: 'none', borderRadius: '10px', padding: '0.8rem 1rem', background: isAdmin && customers.length > 0 ? '#2563eb' : '#94a3b8', color: 'white', fontWeight: 700, cursor: isAdmin && customers.length > 0 ? 'pointer' : 'not-allowed' }}>Emitir factura</button>
                 </form>
 
@@ -1686,7 +1686,7 @@ function App() {
                                     <option value="">Selecciona un cliente</option>
                                     {customers.filter(customer => customer.active !== false).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
                                   </select>
-                                  <input type="number" min="0" value={invoiceEditForm.total} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
+                                  <input type="number" min="0.0001" step="0.0001" value={invoiceEditForm.total} onChange={(event) => setInvoiceEditForm({ ...invoiceEditForm, total: event.target.value })} placeholder="Total" style={{ padding: '0.7rem', borderRadius: '10px', border: '1px solid rgba(148, 163, 184, 0.16)', background: '#0f172a', color: '#e2e8f0' }} />
                                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                                     <button onClick={() => handleSaveInvoiceEdit(invoice.id)} style={{ border: 'none', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#2563eb', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Guardar</button>
                                     <button onClick={handleCancelInvoiceEdit} style={{ border: '1px solid rgba(148, 163, 184, 0.16)', borderRadius: '8px', padding: '0.6rem 0.8rem', background: '#0f172a', color: '#e2e8f0', cursor: 'pointer' }}>Cancelar</button>
@@ -1702,7 +1702,7 @@ function App() {
                                 <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: invoice.paymentStatus === 'Pagada' ? '#dcfce7' : '#fef3c7', color: invoice.paymentStatus === 'Pagada' ? '#166534' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.collectionStatus || invoice.paymentStatus}</span>
                               </td>
                               <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate}</td>
-                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL')}</td>
+                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
                                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                                   {invoice.saleOrderId == null && invoice.paymentStatus !== 'Pagada' && !invoice.paymentRegistered && <button disabled={!isAdmin} onClick={() => handleStartInvoiceEdit(invoice)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>}
@@ -1789,7 +1789,7 @@ function App() {
                                 <span style={{ padding: '0.25rem 0.55rem', borderRadius: '999px', background: isOverdue ? '#fee2e2' : '#fef3c7', color: isOverdue ? '#b91c1c' : '#92400e', fontWeight: 700, fontSize: '0.8rem' }}>{invoice.collectionStatus || 'Sin vencimiento válido'}</span>
                               </td>
                               <td style={{ padding: '0.85rem 1rem', color: isOverdue ? '#dc2626' : '#475569' }}>{invoice.dueDate || 'Sin fecha'}</td>
-                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL')}</td>
+                              <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL', { maximumFractionDigits: 4 })}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
                                 {isAdmin && <button onClick={() => handleUpdatePaymentStatus(invoice.id, 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>Marcar pagada</button>}
                               </td>

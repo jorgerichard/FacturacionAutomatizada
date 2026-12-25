@@ -88,7 +88,7 @@ public class InvoiceService {
                 || payment.getConfirmedAt() == null || payment.getCustomerId() == null || payment.getCustomerId() <= 0
                 || payment.getInvoiceNumber() == null || payment.getInvoiceNumber().isBlank()
                 || payment.getCustomerName() == null || payment.getCustomerName().isBlank()
-                || payment.getTotal() == null || !Double.isFinite(payment.getTotal()) || payment.getTotal() <= 0) {
+                || !MoneyPrecision.isStoredAmountValid(payment.getTotal())) {
             throw new SourceRejected(HttpStatus.CONFLICT, "El pago requiere conciliación antes de recuperar la boleta.");
         }
         return new ReceiptSource(invoice.getId(), payment.getInvoiceNumber(), payment.getCustomerId(),
@@ -102,7 +102,7 @@ public class InvoiceService {
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
         validateInvoice(request);
         CustomerIntegrationClient.Customer customer = requireActiveCustomer(customerIntegrationClient.findById(request.customerId()));
-        InvoiceEntity saved = savePendingInvoice(customer, request.total(), lockInvoiceSequence(), null);
+        InvoiceEntity saved = savePendingInvoice(customer, request.total().doubleValue(), lockInvoiceSequence(), null);
         invoiceEventPublisher.publishInvoiceCreated(saved);
         return toResponse(saved);
     }
@@ -121,7 +121,7 @@ public class InvoiceService {
         if (available.isPresent()) return reuseSaleInvoice(available.get(), customerId);
 
         double total = sale.total().doubleValue();
-        if (!Double.isFinite(total) || total <= 0 || BigDecimal.valueOf(total).compareTo(sale.total()) != 0) {
+        if (!MoneyPrecision.isRepresentable(sale.total())) {
             throw new SourceRejected(HttpStatus.CONFLICT, "El total confirmado no puede representarse sin pérdida en Facturación.");
         }
         var customer = customerIntegrationClient.findById(customerId);
@@ -178,7 +178,7 @@ public class InvoiceService {
         CustomerIntegrationClient.Customer customer = requireActiveCustomer(customerIntegrationClient.findById(request.customerId()));
         entity.setCustomerId(customer.id());
         entity.setCustomerName(customer.name());
-        entity.setTotal(request.total());
+        entity.setTotal(request.total().doubleValue());
         entity.setDueDate(CollectionsCalendar.day(Instant.now()).plusDays(15).format(CollectionsCalendar.DUE_FORMAT));
         return toResponse(invoiceRepository.save(entity));
     }
@@ -220,7 +220,7 @@ public class InvoiceService {
             if (entity.getCustomerId() == null || entity.getCustomerId() <= 0
                     || entity.getCustomerName() == null || entity.getCustomerName().isBlank()
                     || entity.getNumber() == null || entity.getNumber().isBlank()
-                    || entity.getTotal() == null || !Double.isFinite(entity.getTotal()) || entity.getTotal() <= 0) {
+                    || !MoneyPrecision.isStoredAmountValid(entity.getTotal())) {
                 throw new IllegalArgumentException("La factura debe tener cliente, folio interno y total válido para registrar su pago");
             }
             paymentReceiptEvents.save(new PaymentReceiptEvent(entity));
@@ -283,8 +283,8 @@ public class InvoiceService {
         if (request == null || request.customerId() == null || request.customerId() <= 0) {
             throw new IllegalArgumentException("El customerId es obligatorio");
         }
-        if (request.total() == null || !Double.isFinite(request.total()) || request.total() <= 0) {
-            throw new IllegalArgumentException("El total debe ser mayor que cero");
+        if (!MoneyPrecision.isRepresentable(request.total())) {
+            throw new IllegalArgumentException("El total debe ser positivo, tener hasta cuatro decimales y conservarse sin pérdida de precisión.");
         }
     }
 

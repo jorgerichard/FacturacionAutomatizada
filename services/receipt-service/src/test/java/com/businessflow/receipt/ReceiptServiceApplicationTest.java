@@ -96,7 +96,9 @@ class ReceiptServiceApplicationTest {
 
         for (Map<String,Object> wrong : java.util.List.<Map<String,Object>>of(
                 Map.of("invoiceId","42","customerId","9"), Map.of("invoiceId","42","amount",0),
-                Map.of("invoiceId","42","amount",9999), Map.of("invoiceId","42","currency","PEN"))) {
+                Map.of("invoiceId","42","amount",9999),
+                Map.of("invoiceId","42","amount",new java.math.BigDecimal("1250.50000000000001")),
+                Map.of("invoiceId","42","currency","PEN"))) {
             assertThat(restTemplate.postForEntity("/api/receipts", wrong, Map.class).getStatusCode())
                     .isEqualTo(HttpStatus.CONFLICT);
         }
