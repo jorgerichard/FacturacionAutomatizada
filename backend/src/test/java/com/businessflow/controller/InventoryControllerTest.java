@@ -49,4 +49,11 @@ class InventoryControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.name").value("Teclado"));
     }
+    @Test
+    void malformedDecimalIsBadRequest() throws Exception {
+        mockMvc.perform(post("/api/inventory").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"QA\",\"sku\":\"QA\",\"stock\":3,\"price\":\"NaN\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").exists());
+    }
 }

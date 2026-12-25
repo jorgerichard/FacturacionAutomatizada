@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.Map;
 
@@ -46,5 +48,16 @@ public class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     public InventoryItemResponse createInventoryItem(@RequestBody InventoryItemCreateRequest request) {
         return inventoryService.createInventoryItem(request);
+    }
+    // Deserialization errors must not be redispatched to a protected /error route.
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> invalidBody(HttpMessageNotReadableException error) {
+        return ResponseEntity.badRequest().body(Map.of("message", "Solicitud inválida. Usa valores numéricos válidos."));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> rejected(ResponseStatusException error) {
+        return ResponseEntity.status(error.getStatusCode()).body(Map.of(
+                "message", error.getReason() == null ? "Solicitud rechazada." : error.getReason()));
     }
 }

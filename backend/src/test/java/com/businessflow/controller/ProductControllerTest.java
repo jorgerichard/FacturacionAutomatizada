@@ -9,6 +9,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import org.springframework.http.MediaType;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import java.util.List;
 
 import static org.mockito.BDDMockito.given;
@@ -33,5 +35,12 @@ class ProductControllerTest {
         mockMvc.perform(get("/api/products"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].sku").value("MON-24"));
+    }
+    @Test
+    void malformedDecimalIsBadRequest() throws Exception {
+        mockMvc.perform(put("/api/products/1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"QA\",\"sku\":\"QA\",\"price\":\"NaN\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").exists());
     }
 }

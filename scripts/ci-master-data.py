@@ -479,12 +479,15 @@ def main():
             changed = request(product_path,"PUT",input_price,admin,base=base,parse_decimal=True)[1]
             assert changed["price"] == exact and changed["priceExact"] == max_amount
         for invalid in ("0.00001","1000000000000000","-1","NaN",""):
-            request(product_path,"PUT",{**body,"price":invalid},admin,(400,),base=base)
+            try:
+                request(product_path,"PUT",{**body,"price":invalid},admin,(400,),base=base)
+            except AssertionError as exc:
+                raise AssertionError(f"Invalid product price {invalid!r} through {base}: {exc}") from exc
         reread = next(p for p in request("/products",token=admin,base=base,parse_decimal=True)[1] if p["id"] == product["id"])
         assert reread["price"] == exact and reread["priceExact"] == max_amount
     assert sql("businessflow",f"SELECT price FROM product_entity WHERE id={int(product['id'])};") == max_amount
     inventory_body = {"name":"QA precio inventario","sku":"V15-EXACT","stock":3,"price":max_amount}
-    for invalid in ("0.00001","1000000000000000","-1"):
+    for invalid in ("0.00001","1000000000000000","-1","NaN",""):
         request("/inventory","POST",{**inventory_body,"price":invalid},admin,(400,),base=GATEWAY)
     raw_inventory = ('{"name":"QA precio inventario","sku":"V15-EXACT","stock":3,"price":%s}' % max_amount).encode()
     item = request("/inventory","POST",raw_inventory,admin,(201,),base=GATEWAY,parse_decimal=True)[1]
