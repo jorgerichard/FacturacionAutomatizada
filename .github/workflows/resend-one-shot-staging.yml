@@ -1,0 +1,69 @@
+name: BusinessFlow - one approved Resend delivery
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths: [.github/resend-one-shot-request]
+permissions:
+  contents: read
+concurrency:
+  group: businessflow-resend-one-shot
+  cancel-in-progress: false
+
+jobs:
+  one-test-invoice:
+    if: >-
+      github.repository == 'jorgerichard/FacturacionAutomatizada' && github.run_attempt == 1 && github.event.head_commit.message == 'test: authorize one Resend staging delivery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: resend-staging
+    env:
+      COMPOSE_PROJECT_NAME: businessflow-resend-one-shot
+      DB_PASSWORD: ci-disposable-only
+      MYSQL_ROOT_PASSWORD: ci-disposable-only
+      RABBITMQ_PASSWORD: ci-disposable-only
+      RABBITMQ_MONITOR_PASSWORD: ci-disposable-only
+      JWT_SECRET: ci-disposable-key-not-for-production-2026
+      ADMIN_SERVER_PASSWORD: ci-disposable-only
+      GRAFANA_ADMIN_PASSWORD: ci-disposable-only
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: ci-user@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require a separately approved request
+        run: |
+          test -f .github/resend-one-shot-request
+          grep -Eq '^send-one-synthetic-invoice [[:alnum:]-]+$' .github/resend-one-shot-request
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and start an isolated stack with email off
+        run: |
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -DskipTests package
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml -DskipTests package
+          cat > "$RUNNER_TEMP/resend-ci-setup.yml" <<'COMPOSE'
+          services:
+            auth-service:
+              depends_on:
+                mysql-init:
+                  condition: service_completed_successfully
+          COMPOSE
+          docker compose --parallel 2 -f docker-compose.yml -f "$RUNNER_TEMP/resend-ci-setup.yml" up -d --build bff-service
+      - name: Send exactly one synthetic invoice only after approval
+        env:
+          RESEND_STAGING_API_KEY: ${{ secrets.RESEND_STAGING_API_KEY }}
+          RESEND_STAGING_RECIPIENT: ${{ secrets.RESEND_STAGING_RECIPIENT }}
+          RESEND_STAGING_FROM: onboarding@resend.dev
+        run: |
+          test -n "$RESEND_STAGING_API_KEY"
+          test -n "$RESEND_STAGING_RECIPIENT"
+          docker compose -f docker-compose.yml -f docker-compose.resend-staging.yml up -d --no-deps --force-recreate bff-service
+          python3 scripts/ci-resend-one-shot.py
+      - name: Remove disposable containers
+        if: always()
+        run: docker compose -f docker-compose.yml down --volumes --remove-orphans

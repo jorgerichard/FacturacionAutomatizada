@@ -1,0 +1,38 @@
+name: BusinessFlow invoice design preview
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/invoice-design-preview.yml
+      - services/bff-service/src/main/java/com/businessflow/bff/document/BusinessDocumentPdf.java
+      - services/bff-service/src/test/java/com/businessflow/bff/document/BusinessInvoiceLayoutTest.java
+
+permissions:
+  contents: read
+
+jobs:
+  invoice-design-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: services/bff-service/pom.xml
+      - name: Validate production PDF renderer with synthetic invoices only
+        run: |
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml \
+            -Dtest=BusinessInvoiceLayoutTest \
+            -Dbusinessflow.invoiceEvidenceDir="$RUNNER_TEMP/invoice-design-preview" test
+      - name: Upload actual generated PDF and PNG previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: invoice-design-preview
+          path: ${{ runner.temp }}/invoice-design-preview/
+          if-no-files-found: error
+          retention-days: 14

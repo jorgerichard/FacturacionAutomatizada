@@ -1,0 +1,232 @@
+name: BusinessFlow - isolated recovery rehearsal
+
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/businessflow-recovery-rehearsal.yml
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-recovery:
+    if: github.repository == 'jorgerichard/FacturacionAutomatizada' && github.ref == 'refs/heads/feature/payment-receipt-flow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DB_PASSWORD: ci-only-database-password
+      MYSQL_ROOT_PASSWORD: ci-only-root-password
+      RABBITMQ_PASSWORD: ci-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
+      JWT_SECRET: ci-only-fixture-key-not-for-production-2026
+      ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: ci-user@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+      COMPOSE_PROJECT_NAME: businessflow-recovery-ci
+      COMPOSE_FILE: docker-compose.yml:/tmp/businessflow-recovery-ci.yml
+      DOCUMENT_MAIL_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            services/bff-service/pom.xml
+
+      - name: Start disposable BusinessFlow services
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$COMPOSE_PROJECT_NAME" = businessflow-recovery-ci
+          cat > /tmp/businessflow-recovery-ci.yml <<'COMPOSE'
+          services:
+            auth-service:
+              depends_on:
+                mysql-init:
+                  condition: service_completed_successfully
+          COMPOSE
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml -DskipTests package
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -DskipTests package
+          docker compose --parallel 2 up -d --build bff-service
+
+      - name: Verify RabbitMQ outage and restore MySQL snapshot
+        run: |
+          python3 -u - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          import time
+          import urllib.error
+          import urllib.request
+
+          assert os.environ.get("GITHUB_ACTIONS") == "true"
+          assert os.environ.get("GITHUB_REPOSITORY") == "jorgerichard/FacturacionAutomatizada"
+          assert os.environ.get("COMPOSE_PROJECT_NAME") == "businessflow-recovery-ci"
+          base = "http://127.0.0.1:8090/api"
+          token = None
+
+          def api(path, method="GET", data=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = "Bearer " + token
+              payload = json.dumps(data).encode() if data is not None else None
+              request = urllib.request.Request(base + path, data=payload, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as exc:
+                  raise RuntimeError(f"{method} {path}: HTTP {exc.code}") from None
+
+          def wait_for(label, check, timeout=180):
+              deadline = time.monotonic() + timeout
+              last = "condition not met"
+              while time.monotonic() < deadline:
+                  try:
+                      result = check()
+                      if result:
+                          return result
+                  except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+                      last = type(exc).__name__
+                  time.sleep(2)
+              raise AssertionError(f"{label}: {last}")
+
+          def compose(*args, **kwargs):
+              return subprocess.run(["docker", "compose", *args], check=True, **kwargs)
+
+          def source_exec(program):
+              return ["docker", "compose", "exec", "-T", "-e",
+                      "MYSQL_PWD=" + os.environ["MYSQL_ROOT_PASSWORD"], "mysql", program,
+                      "-h", "127.0.0.1", "-uroot"]
+
+          def src(sql):
+              return subprocess.check_output(source_exec("mysql") + ["-sN", "-e", sql],
+                                             text=True).strip()
+
+          token = wait_for("BFF login", lambda: api("/auth/login", "POST", {
+              "username": os.environ["BUSINESSFLOW_SEED_ADMIN_USERNAME"],
+              "password": os.environ["BUSINESSFLOW_SEED_ADMIN_PASSWORD"],
+          })["token"])
+          for path in ("/customers", "/invoices", "/receipts"):
+              wait_for(f"Authenticated route {path}", lambda: api(path) is not None)
+          cust = api("/customers", "POST", {
+              "name": "Cliente Resiliencia CI", "rut": "1-9", "email": "resilience-fixture@example.test",
+          })
+          customer_id = int(cust["id"])
+          invoice = api("/invoices", "POST", {"customerId": customer_id, "total": 12500})
+          invoice_id = int(invoice["id"])
+          payment = f"/invoices/{invoice_id}/payment-status"
+          invoice_route = f"/invoices/{invoice_id}"
+
+          def receipts():
+              return [x for x in api("/receipts") if str(x.get("invoiceId")) == str(invoice_id)]
+
+          def unpublished():
+              return src("SELECT COUNT(*) FROM billing_db.billing_payment_receipt_outbox "
+                         f"WHERE invoice_id={invoice_id} AND published_at IS NULL")
+
+          assert invoice["paymentStatus"] == "Pendiente" and not receipts()
+          assert unpublished() == "0"
+          rabbit = subprocess.check_output(
+              ["docker", "compose", "ps", "-q", "rabbitmq"], text=True).strip()
+          assert re.fullmatch("[a-f0-9]{12,64}", rabbit), "No disposable broker container found"
+          compose("stop", "-t", "5", "rabbitmq")
+          try:
+              assert subprocess.check_output(
+                  ["docker", "inspect", "-f", "{{.State.Running}}", rabbit], text=True).strip() == "false"
+              assert api(payment, "PUT", {"paymentStatus": "Pagada"})["paymentStatus"] == "Pagada"
+              assert api(invoice_route)["paymentStatus"] == "Pagada"
+              for _ in range(4):
+                  assert not receipts(), "A receipt appeared while the disposable broker was down"
+                  assert unpublished() == "1", "Exactly one durable unpublished event must remain"
+                  time.sleep(2)
+              print("QA_RECOVERY RABBITMQ_OUTAGE PASS payment=paid unpublished=1 receipts=0")
+          finally:
+              compose("start", "rabbitmq")
+
+          recovered = wait_for("Receipt after RabbitMQ recovery", receipts, 120)
+          assert len(recovered) == 1, "A payment produced duplicate receipts"
+          receipt_id = str(recovered[0]["id"])
+          assert re.fullmatch("[0-9a-fA-F-]{36}", receipt_id)
+          assert api(payment, "PUT", {"paymentStatus": "Pagada"})["paymentStatus"] == "Pagada"
+          wait_for("Outbox ack", lambda: unpublished() == "0", 40)
+          for _ in range(4):
+              assert [str(x["id"]) for x in receipts()] == [receipt_id]
+              time.sleep(2)
+          print("QA_RECOVERY RABBITMQ_RESTORED PASS receipts=1 same_receipt_after_repeat=true")
+
+          queries = [
+              ("SELECT id,name,rut,email FROM customer_db.customers "
+               f"WHERE id={customer_id}",
+               f"{customer_id}\tCliente Resiliencia CI\t1-9\tresilience-fixture@example.test"),
+              ("SELECT customer_id,payment_status,CAST(total AS SIGNED) FROM billing_db.billing_invoices "
+               f"WHERE id={invoice_id}", f"{customer_id}\tPagada\t12500"),
+              ("SELECT customer_id,CAST(amount AS SIGNED) FROM receipt_db.receipt_entity "
+               f"WHERE invoice_id='{invoice_id}' AND id='{receipt_id}'", f"{customer_id}\t12500"),
+              ("SELECT COUNT(*) FROM receipt_db.receipt_entity "
+               f"WHERE invoice_id='{invoice_id}'", "1"),
+              ("SELECT COUNT(*) FROM billing_db.billing_payment_receipt_outbox "
+               f"WHERE invoice_id={invoice_id} AND published_at IS NOT NULL", "1"),
+          ]
+          for statement, expected in queries:
+              assert src(statement) == expected, "Original rows or related records differ from fixture"
+
+          # Separate, unreachable target. No published ports, no source volume,
+          # and no network route to local or production deployments.
+          target = "businessflow-recovery-restore-ci"
+          target_password = "ci-only-disposable-restore-password"
+          with tempfile.TemporaryFile(dir=os.environ["RUNNER_TEMP"]) as snapshot:
+              subprocess.run(source_exec("mysqldump") + [
+                  "--single-transaction", "--no-tablespaces", "--set-gtid-purged=OFF",
+                  "--databases", "customer_db", "billing_db", "receipt_db",
+              ], stdout=snapshot, check=True)
+              assert snapshot.tell() > 0, "Snapshot was empty"
+              snapshot.seek(0)
+              try:
+                  subprocess.run(["docker", "run", "-d", "--name", target, "--network", "none",
+                                  "-e", "MYSQL_ROOT_PASSWORD=" + target_password, "mysql:8.0"], check=True)
+                  local_sql = ["docker", "exec", "-i", "-e", "MYSQL_PWD=" + target_password,
+                               target, "mysql", "--protocol=TCP", "-h", "127.0.0.1", "-uroot"]
+                  def restored(sql):
+                      return subprocess.check_output(local_sql + ["-sN", "-e", sql], text=True,
+                                                     stderr=subprocess.DEVNULL).strip()
+                  wait_for("Isolated MySQL target", lambda: restored("SELECT 1") == "1", 90)
+                  subprocess.run(local_sql, stdin=snapshot, check=True)
+                  for statement, expected in queries:
+                      assert restored(statement) == expected, "Restored rows do not match fixture"
+                  for database in ("customer_db", "billing_db", "receipt_db"):
+                      assert int(restored(f"SELECT COUNT(*) FROM {database}.flyway_schema_history WHERE success=1")) > 0
+              finally:
+                  subprocess.run(["docker", "rm", "-fv", target], check=False,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          for statement, expected in queries:
+              assert src(statement) == expected, "Source fixture changed during target restore"
+          print("QA_RECOVERY MYSQL_RESTORE PASS schemas=3 synthetic_records=verified source=unchanged")
+          PY
+
+      - name: Service diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker compose logs --tail=65 billing-service receipt-service rabbitmq || true
+
+      - name: Remove disposable services and volumes
+        if: always()
+        run: |
+          if test "$GITHUB_ACTIONS" = true && test "$COMPOSE_PROJECT_NAME" = businessflow-recovery-ci && test -f /tmp/businessflow-recovery-ci.yml; then
+            docker compose down -v --remove-orphans
+          fi

@@ -1,0 +1,9 @@
+# M4 — identidad del cliente, cotización, venta y factura
+
+- V12/V13 añaden `customer_id` nullable e indexado a cotizaciones y ventas en MySQL businessflow. El cliente canónico reside en Customer Service (customer_db.customers); no FK física cruzada entre servicios.
+- Frontend exige selección explícita: cliente registrado (ID) o prospecto sin registrar (nombre). Backend valida cliente registrado por API, usa nombre de Customer Service y no confía en el texto inyectado por el navegador. Error 404 inexistente; error controlado si Customer Service no está disponible. No vincula por coincidencia de nombres; versiones previas del API pueden enviar nombre sin ID.
+- Conversión de cotización preserva ID y nombre histórico, verifica que el ID siga existiendo. Venta directa admite la misma selección. No cambia automáticamente el cliente si se renombra.
+- Facturación exige el mismo ID en venta vinculada, comprueba antes de reservar y nuevamente en reserva de ventas; un ID distinto devuelve 409 sin reserva/folio/documento. El frontend preselecciona el asociado y bloquea su cambio. En venta histórica o prospecto, se conserva el flujo explícito de identificación al emitir; no se afirma que el nombre libre sea identidad verificada.
+- No se retroasignan clientes ni se migran datos reales. Sigue pendiente política de baja/conservación del cliente entre servicios, asociación explícita de prospectos antes de facturar y conciliación de reportes. No cambia ni emite DTE del SII.
+
+QA_M4_CUSTOMER en MySQL aislado comprueba cliente inexistente, nombre manipulado, cliente de cotización y venta directa, persistencia, factura a cliente incorrecto rechazada antes de reserva, factura correcta idempotente, sin boleta automática. QA_M4_UI ejecuta selección de cliente registrado desde navegador. No aprobar gate Jira de forma automática.

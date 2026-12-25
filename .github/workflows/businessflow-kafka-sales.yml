@@ -1,0 +1,98 @@
+name: BusinessFlow - Kafka sales laboratory
+
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/businessflow-kafka-sales.yml
+      - docker-compose.kafka.yml
+      - scripts/ci-kafka-sales-audit.py
+      - backend/pom.xml
+      - backend/src/**
+      - services/bff-service/src/**
+      - services/gateway-service/src/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: businessflow-kafka-sales-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kafka-sales-audit:
+    if: github.repository == 'jorgerichard/FacturacionAutomatizada' && github.ref == 'refs/heads/feature/payment-receipt-flow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: businessflow-kafka-sales-ci
+      COMPOSE_FILE: docker-compose.yml:docker-compose.kafka.yml:/tmp/businessflow-kafka-sales-ci.yml
+      DOCUMENT_MAIL_ENABLED: 'false'
+      DB_PASSWORD: ci-only-database-password
+      MYSQL_ROOT_PASSWORD: ci-only-root-password
+      RABBITMQ_PASSWORD: ci-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
+      JWT_SECRET: ci-only-fixture-key-not-for-production-2026
+      ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: CiOnly-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: ci-user@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: CiOnly-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            services/bff-service/pom.xml
+
+      - name: Start isolated lab and retain no published Kafka ports
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$COMPOSE_PROJECT_NAME" = businessflow-kafka-sales-ci
+          cat > /tmp/businessflow-kafka-sales-ci.yml <<'COMPOSE'
+          services:
+            auth-service:
+              depends_on:
+                mysql-init:
+                  condition: service_completed_successfully
+          COMPOSE
+          docker compose config --format json | python3 -c '
+          import json,sys
+          services=json.load(sys.stdin)["services"]
+          assert not services["kafka"].get("ports")
+          assert not services["kafka-init"].get("ports")
+          assert services["backend"]["environment"]["BUSINESSFLOW_KAFKA_SALES_ENABLED"] == "true"
+          assert services["backend"]["environment"]["SPRING_KAFKA_BOOTSTRAP_SERVERS"] == "kafka:9092"
+          assert services["bff-service"]["environment"]["BUSINESSFLOW_DOCUMENT_MAIL_ENABLED"] == "false"
+          '
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml -DskipTests package
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml -DskipTests package
+          docker compose --parallel 2 up -d --build bff-service
+
+      - name: Verify topics, durable sale during Kafka outage and audit-only replay
+        run: python3 -u scripts/ci-kafka-sales-audit.py
+
+      - name: Check service diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker compose logs --tail=55 backend kafka kafka-init || true
+
+      - name: Tear down disposable lab
+        if: always()
+        run: |
+          if test "$GITHUB_ACTIONS" = true && test "$COMPOSE_PROJECT_NAME" = businessflow-kafka-sales-ci && test -f /tmp/businessflow-kafka-sales-ci.yml; then
+            docker compose down -v --remove-orphans
+          fi

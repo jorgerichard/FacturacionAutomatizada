@@ -1,5 +1,7 @@
 package com.businessflow.entity;
 
+import jakarta.persistence.Column;
+import java.math.BigDecimal;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -14,12 +16,13 @@ public class ProductEntity {
 
     private String name;
     private String sku;
-    private Double price;
+    @Column(precision = 19, scale = 4)
+    private BigDecimal price;
 
     public ProductEntity() {
     }
 
-    public ProductEntity(String name, String sku, Double price) {
+    public ProductEntity(String name, String sku, BigDecimal price) {
         this.name = name;
         this.sku = sku;
         this.price = price;
@@ -41,7 +44,7 @@ public class ProductEntity {
         return sku;
     }
 
-    public Double getPrice() {
+    public BigDecimal getPrice() {
         return price;
     }
 }
