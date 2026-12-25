@@ -10,6 +10,7 @@ public record InvoiceResponse(
         String paymentStatus,
         String dueDate,
         Long saleOrderId,
-        String collectionStatus
+        String collectionStatus,
+        boolean paymentRegistered
 ) {
 }

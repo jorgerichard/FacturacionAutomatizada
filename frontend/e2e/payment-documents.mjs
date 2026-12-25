@@ -906,6 +906,9 @@ try {
   const invoiceRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: invoice.number, exact: true }) });
   await invoiceRow.getByRole('button', { name: 'Marcar pagada', exact: true }).click();
   await invoiceRow.getByRole('cell', { name: 'Pagada', exact: true }).waitFor();
+  await invoiceRow.getByText('Datos protegidos por pago', { exact: true }).waitFor();
+  assert.equal(await invoiceRow.getByRole('button', { name: 'Editar', exact: true }).count(), 0);
+  if (navigationSmoke) console.log('QA_PAID_DOCUMENT_UI PASS paid invoice data protected in browser');
   await saveEvidence(page, 'factura-pagada.png');
   if (navigationSmoke) {
     await assertCollections(page, nav, invoice, true);

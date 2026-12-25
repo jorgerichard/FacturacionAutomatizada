@@ -25,6 +25,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Instant;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Objects;
 
 @Service
 public class InvoiceService {
@@ -54,9 +56,12 @@ public class InvoiceService {
         return invoiceRepository.countUnpaid();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<InvoiceResponse> listInvoices() {
         LocalDate today = CollectionsCalendar.day(Instant.now());
-        return invoiceRepository.findAll().stream().map(row -> toResponse(row, today)).toList();
+        var paidIds = new HashSet<>(paymentReceiptEvents.findRegisteredInvoiceIds());
+        return invoiceRepository.findAll().stream()
+                .map(row -> toResponse(row, today, paidIds.contains(row.getId()))).toList();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -68,8 +73,10 @@ public class InvoiceService {
         return new CollectionsSummary(total, invoiceRepository.countPaidWithoutRegisteredDate());
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public InvoiceResponse getInvoice(Long id) {
-        return toResponse(findById(id));
+        var entity = findById(id);
+        return toResponse(entity, paymentReceiptEvents.existsById(id));
     }
 
     @Transactional
@@ -116,7 +123,7 @@ public class InvoiceService {
         if (!customerId.equals(existing.getCustomerId())) {
             throw new SourceRejected(HttpStatus.CONFLICT, "La orden ya fue facturada con otro cliente; no se emitió otra factura.");
         }
-        return new SaleIssuance(toResponse(existing), false);
+        return new SaleIssuance(toResponse(existing, paymentReceiptEvents.existsById(existing.getId())), false);
     }
 
     private InvoiceSequenceEntity lockInvoiceSequence() {
@@ -140,10 +147,12 @@ public class InvoiceService {
 
     public record SaleIssuance(InvoiceResponse invoice, boolean created) { }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvoiceResponse updateInvoice(Long id, InvoiceCreateRequest request) {
         validateInvoice(request);
-        InvoiceEntity entity = findById(id);
+        InvoiceEntity entity = lockInvoice(id);
         ensureUnlinked(entity);
+        ensureNoPaymentHistory(entity);
         CustomerIntegrationClient.Customer customer = customerIntegrationClient.findById(request.customerId());
         entity.setCustomerId(customer.id());
         entity.setCustomerName(customer.name());
@@ -152,25 +161,40 @@ public class InvoiceService {
         return toResponse(invoiceRepository.save(entity));
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvoiceResponse updateInvoiceStatus(Long id, InvoiceStatusUpdateRequest request) {
         if (request == null || request.status() == null || request.status().isBlank()) {
             throw new IllegalArgumentException("El estado de la factura es obligatorio");
         }
-        InvoiceEntity entity = findById(id);
-        entity.setStatus(request.status().trim());
+        InvoiceEntity entity = lockInvoice(id);
+        var status = request.status().trim();
+        if (Objects.equals(status, entity.getStatus())) {
+            return toResponse(entity, paymentReceiptEvents.existsById(id));
+        }
+        ensureNoPaymentHistory(entity);
+        entity.setStatus(status);
         return toResponse(invoiceRepository.save(entity));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvoiceResponse updatePaymentStatus(Long id, PaymentStatusUpdateRequest request) {
         String status = request == null || request.paymentStatus() == null ? "" : request.paymentStatus().trim();
         if (!"Pendiente".equals(status) && !"Pagada".equals(status)) {
             throw new IllegalArgumentException("El estado de pago debe ser Pendiente o Pagada");
         }
-        InvoiceEntity entity = invoiceRepository.findByIdForPaymentUpdate(id)
-                .orElseThrow(() -> new IllegalArgumentException("Factura no encontrada: " + id));
-        if ("Pagada".equals(status) && !"Pagada".equals(entity.getPaymentStatus())
-                && !paymentReceiptEvents.existsById(id)) {
+        InvoiceEntity entity = lockInvoice(id);
+        var previous = paymentReceiptEvents.findById(id);
+        boolean registered = previous.isPresent();
+        // Legacy paid rows without an auditable payment cannot be reopened through a status toggle.
+        if ("Pendiente".equals(status) && "Pagada".equals(entity.getPaymentStatus()) && !registered) {
+            throw new SourceRejected(HttpStatus.CONFLICT,
+                    "El pago histórico no tiene respaldo registrado; requiere conciliación antes de cambiar su estado.");
+        }
+        if ("Pagada".equals(status) && registered && !matchesPayment(entity, previous.orElseThrow())) {
+            throw new SourceRejected(HttpStatus.CONFLICT,
+                    "Los datos de la factura no coinciden con el pago registrado; requiere conciliación.");
+        }
+        if ("Pagada".equals(status) && !"Pagada".equals(entity.getPaymentStatus()) && !registered) {
             if (entity.getCustomerId() == null || entity.getCustomerId() <= 0
                     || entity.getCustomerName() == null || entity.getCustomerName().isBlank()
                     || entity.getNumber() == null || entity.getNumber().isBlank()
@@ -178,15 +202,40 @@ public class InvoiceService {
                 throw new IllegalArgumentException("La factura debe tener cliente, folio interno y total válido para registrar su pago");
             }
             paymentReceiptEvents.save(new PaymentReceiptEvent(entity));
+            registered = true;
         }
-        entity.setPaymentStatus(status);
-        return toResponse(invoiceRepository.save(entity));
+        if (!Objects.equals(status, entity.getPaymentStatus())) {
+            entity.setPaymentStatus(status);
+            invoiceRepository.save(entity);
+        }
+        return toResponse(entity, registered);
     }
 
+    private boolean matchesPayment(InvoiceEntity invoice, PaymentReceiptEvent event) {
+        return Objects.equals(invoice.getNumber(), event.getInvoiceNumber())
+                && Objects.equals(invoice.getCustomerId(), event.getCustomerId())
+                && Objects.equals(invoice.getCustomerName(), event.getCustomerName())
+                && Objects.equals(invoice.getTotal(), event.getTotal());
+    }
+
+    private InvoiceEntity lockInvoice(Long id) {
+        return invoiceRepository.findByIdForPaymentUpdate(id)
+                .orElseThrow(() -> new IllegalArgumentException("Factura no encontrada: " + id));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteInvoice(Long id) {
-        InvoiceEntity entity = findById(id);
+        InvoiceEntity entity = lockInvoice(id);
         ensureUnlinked(entity);
+        ensureNoPaymentHistory(entity);
         invoiceRepository.delete(entity);
+    }
+
+    private void ensureNoPaymentHistory(InvoiceEntity entity) {
+        if ("Pagada".equals(entity.getPaymentStatus()) || paymentReceiptEvents.existsById(entity.getId())) {
+            throw new SourceRejected(HttpStatus.CONFLICT,
+                    "Una factura con historial de pago no admite cambios de datos, estado documental ni eliminación.");
+        }
     }
 
     private void ensureUnlinked(InvoiceEntity entity) {
@@ -211,10 +260,14 @@ public class InvoiceService {
     }
 
     private InvoiceResponse toResponse(InvoiceEntity entity) {
-        return toResponse(entity, CollectionsCalendar.day(Instant.now()));
+        return toResponse(entity, false);
     }
 
-    private InvoiceResponse toResponse(InvoiceEntity entity, LocalDate today) {
+    private InvoiceResponse toResponse(InvoiceEntity entity, boolean paymentRegistered) {
+        return toResponse(entity, CollectionsCalendar.day(Instant.now()), paymentRegistered);
+    }
+
+    private InvoiceResponse toResponse(InvoiceEntity entity, LocalDate today, boolean paymentRegistered) {
         return new InvoiceResponse(
                 entity.getId(),
                 entity.getCustomerId(),
@@ -225,7 +278,8 @@ public class InvoiceService {
                 entity.getPaymentStatus(),
                 entity.getDueDate(),
                 entity.getSaleOrderId(),
-                CollectionsCalendar.status(entity.getPaymentStatus(), entity.getDueDate(), today)
+                CollectionsCalendar.status(entity.getPaymentStatus(), entity.getDueDate(), today),
+                paymentRegistered
         );
     }
 }

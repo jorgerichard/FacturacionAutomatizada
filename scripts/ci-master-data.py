@@ -312,6 +312,47 @@ def main():
     sql("billing_db", f"UPDATE billing_invoices SET total=400 WHERE id={int(unknown_due['id'])};")
     print("QA_HU17_DOCUMENTS PASS distinct issue/payment dates, Chile midnight, overdue/today/invalid due, customer and role filters, undated legacy, no double payment, partial amount identified")
 
+    # Payment/document mutation must be serialized using the same invoice row lock.
+    protected = f"/invoices/{earlier_paid['id']}"
+    for state in ("Pagada", "Pendiente"):
+        request(payment, "PUT", {"paymentStatus": state}, admin)
+        assert request(protected, token=admin)[1]["paymentRegistered"] is True
+        request(protected, "PUT", {"customerId": other, "total": 9000}, admin, (409,))
+        request(protected + "/status", "PUT", {"status": "Anulada"}, admin, (409,), base=GATEWAY)
+        request(protected, "DELETE", token=admin, expected=(409,), base=GATEWAY)
+        unchanged = request(protected, token=admin)[1]
+        assert unchanged["customerId"] == registered and unchanged["total"] == 600
+        assert unchanged["number"] == earlier_paid["number"]
+    request(payment, "PUT", {"paymentStatus": "Pagada"}, admin)
+    assert sql("billing_db", f"SELECT confirmed_at FROM billing_payment_receipt_outbox WHERE invoice_id={int(earlier_paid['id'])};") == payment_time
+    legacy = int(sql("billing_db", "SELECT id FROM billing_invoices WHERE number='QA-LEGACY-PAID';"))
+    request(f"/invoices/{legacy}/payment-status", "PUT", {"paymentStatus":"Pendiente"}, admin, (409,))
+    request(f"/invoices/{legacy}", "DELETE", token=admin, expected=(409,), base=GATEWAY)
+    request(f"/invoices/{legacy}", "PUT", {"customerId": other, "total": 9000}, admin, (409,))
+
+    # An unpaid invoice still admits valid edits before the first payment.
+    candidate = new_invoice(registered, 810)
+    candidate_path = f"/invoices/{candidate['id']}"
+    request(candidate_path, "PUT", {"customerId": other,"total": 820}, admin)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        edit = pool.submit(request, candidate_path, "PUT", {"customerId": registered,"total": 830}, admin, (200,409))
+        pay = pool.submit(request, candidate_path + "/payment-status", "PUT", {"paymentStatus":"Pagada"}, admin)
+        edit_code = edit.result()[0]
+        assert pay.result()[0] == 200
+    row = request(candidate_path, token=admin)[1]
+    assert row["paymentStatus"] == "Pagada" and row["paymentRegistered"] is True
+    assert (row["customerId"], row["total"]) == ((registered,830) if edit_code == 200 else (other,820))
+    snapshot = sql("billing_db", f"SELECT COUNT(*) FROM billing_payment_receipt_outbox e JOIN billing_invoices i ON i.id=e.invoice_id WHERE i.id={int(candidate['id'])} AND i.customer_id=e.customer_id AND i.customer_name=e.customer_name AND i.number=e.invoice_number AND i.total=e.total;")
+    assert snapshot == "1"
+    # Deleting a pending document remains supported, but cannot delete the paid document.
+    removable = new_invoice(registered, 300)
+    removable_path = f"/invoices/{removable['id']}"
+    request(removable_path, "DELETE", token=admin, expected=(204,), base=GATEWAY)
+    request(removable_path, token=admin, expected=(404,))
+    request(candidate_path, "DELETE", token=admin, expected=(409,), base=GATEWAY)
+    assert any(i["id"] == candidate["id"] and i["paymentRegistered"] for i in request("/invoices", token=admin)[1])
+    print("QA_PAID_DOCUMENT_INTEGRITY PASS paid and reopened protected, legacy fail closed, edit/payment race consistent, pending editable")
+
 
 
 

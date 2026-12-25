@@ -28,5 +28,8 @@ public interface PaymentReceiptEventRepository extends JpaRepository<PaymentRece
     List<PaymentReceiptEvent> reportPaid(@Param("from") Instant from, @Param("until") Instant until,
             @Param("customerId") Long customerId, Pageable page);
 
+    @Query("select e.invoiceId from PaymentReceiptEvent e")
+    List<Long> findRegisteredInvoiceIds();
+
     List<PaymentReceiptEvent> findTop10ByPublishedAtIsNullOrderByInvoiceIdAsc();
 }

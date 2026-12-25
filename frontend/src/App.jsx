@@ -820,7 +820,8 @@ function App() {
         setPaymentStatusMap((current) => ({ ...current, [updated.id]: updated.paymentStatus }));
         setFeedback(`Estado de pago actualizado: ${updated.paymentStatus}`);
       } else if (response) {
-        setStatusError('No fue posible actualizar el estado de pago. Verifica tus permisos.');
+        const details = await response.json().catch(() => null);
+        setStatusError(details?.message || 'No fue posible actualizar el estado de pago. Verifica tus permisos.');
       }
     } catch (error) {
       handleApiError(error);
@@ -967,7 +968,8 @@ function App() {
         setInvoiceEditForm({ customerId: '', total: '' });
         setFeedback(`Factura actualizada: ${updated.number}`);
       } else if (response) {
-        setStatusError('No fue posible actualizar la factura.');
+        const details = await response.json().catch(() => null);
+        setStatusError(details?.message || 'No fue posible actualizar la factura.');
       }
     } catch (error) {
       handleApiError(error);
@@ -1685,11 +1687,12 @@ function App() {
                               <td style={{ padding: '0.85rem 1rem', color: '#475569' }}>${invoice.total.toLocaleString('es-CL')}</td>
                               <td style={{ padding: '0.85rem 1rem' }}>
                                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                                  {invoice.saleOrderId == null && <button disabled={!isAdmin} onClick={() => handleStartInvoiceEdit(invoice)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>}
+                                  {invoice.saleOrderId == null && invoice.paymentStatus !== 'Pagada' && !invoice.paymentRegistered && <button disabled={!isAdmin} onClick={() => handleStartInvoiceEdit(invoice)} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: isAdmin ? '#0f766e' : '#94a3b8', color: 'white', cursor: isAdmin ? 'pointer' : 'not-allowed', fontWeight: 600 }}>Editar</button>}
                                   {invoice.saleOrderId != null && <span>Venta #{invoice.saleOrderId}</span>}
-                                  <button onClick={() => handleUpdatePaymentStatus(invoice.id, invoice.paymentStatus === 'Pagada' ? 'Pendiente' : 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>
+                                  {(invoice.paymentStatus === 'Pagada' || invoice.paymentRegistered) && <span>Datos protegidos por pago</span>}
+                                  {isAdmin && (invoice.paymentStatus !== 'Pagada' || invoice.paymentRegistered) && <button onClick={() => handleUpdatePaymentStatus(invoice.id, invoice.paymentStatus === 'Pagada' ? 'Pendiente' : 'Pagada')} style={{ border: 'none', borderRadius: '8px', padding: '0.55rem 0.75rem', background: '#2563eb', color: 'white', cursor: 'pointer', fontWeight: 600 }}>
                                     {invoice.paymentStatus === 'Pagada' ? 'Marcar pendiente' : 'Marcar pagada'}
-                                  </button>
+                                  </button>}
                                   {renderPdfButton('factura', invoice.id)}
                                   {isAdmin && <DocumentMailButton canSend={documentMailAvailable} fetchWithAuth={fetchWithAuth} kind="factura" id={invoice.id} />}
                                 </div>

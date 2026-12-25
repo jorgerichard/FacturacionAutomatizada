@@ -1,6 +1,7 @@
 package com.businessflow.billing.service;
 
 import com.businessflow.billing.dto.InvoiceCreateRequest;
+import com.businessflow.billing.dto.InvoiceStatusUpdateRequest;
 import com.businessflow.billing.dto.PaymentStatusUpdateRequest;
 import com.businessflow.billing.entity.PaymentReceiptEvent;
 import com.businessflow.billing.repository.PaymentReceiptEventRepository;
@@ -105,7 +106,8 @@ class InvoiceServiceTest {
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
                 () -> invoiceService.issueFromSale(18L, 8L, "Bearer session"));
         verify(invoiceRepository, never()).save(any());
-        verifyNoInteractions(sequenceRepository, customerClient, eventPublisher, paymentEvents);
+        verifyNoInteractions(sequenceRepository, customerClient, eventPublisher);
+        verify(paymentEvents).existsById(42L);
     }
 
     @Test
@@ -124,23 +126,27 @@ class InvoiceServiceTest {
         var invoice = existingInvoice("Pendiente");
         when(invoiceRepository.findByIdForPaymentUpdate(42L)).thenReturn(Optional.of(invoice));
 
-        assertEquals("Pagada", invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")).paymentStatus());
-        invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada"));
+        var first = invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada"));
+        assertEquals("Pagada", first.paymentStatus());
+        assertEquals(true, first.paymentRegistered());
 
         var event = org.mockito.ArgumentCaptor.forClass(PaymentReceiptEvent.class);
         verify(paymentEvents).save(event.capture());
         assertEquals(7L, event.getValue().getCustomerId());
         assertEquals("FAC-00042", event.getValue().getInvoiceNumber());
         assertEquals(1250.0, event.getValue().getTotal());
+        when(paymentEvents.findById(42L)).thenReturn(Optional.of(event.getValue()));
+        assertEquals(true, invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")).paymentRegistered());
+        verify(paymentEvents).save(any());
     }
 
     @Test
     void doesNotIssueAnotherReceiptAfterAnExistingPaymentWasRegistered() {
         var invoice = existingInvoice("Pendiente");
         when(invoiceRepository.findByIdForPaymentUpdate(42L)).thenReturn(Optional.of(invoice));
-        when(paymentEvents.existsById(42L)).thenReturn(true);
+        when(paymentEvents.findById(42L)).thenReturn(Optional.of(new PaymentReceiptEvent(invoice)));
 
-        invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada"));
+        assertEquals(true, invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")).paymentRegistered());
 
         verify(paymentEvents, never()).save(any());
     }
@@ -153,7 +159,8 @@ class InvoiceServiceTest {
         invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pendiente"));
         assertThrows(IllegalArgumentException.class,
                 () -> invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Autorizada")));
-        verifyNoInteractions(paymentEvents);
+        verify(paymentEvents).findById(42L);
+        verify(paymentEvents, never()).save(any());
     }
 
     @Test
@@ -166,6 +173,53 @@ class InvoiceServiceTest {
                 () -> invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")));
         assertEquals("Pendiente", invoice.getPaymentStatus());
         verify(paymentEvents, never()).save(any());
+    }
+
+    @Test
+    void protectsPaidAndPreviouslyPaidInvoicesEvenAfterStatusCorrection() {
+        var invoice = existingInvoice("Pagada");
+        when(invoiceRepository.findByIdForPaymentUpdate(42L)).thenReturn(Optional.of(invoice));
+        var event = new PaymentReceiptEvent(invoice);
+        when(paymentEvents.findById(42L)).thenReturn(Optional.of(event));
+        when(paymentEvents.existsById(42L)).thenReturn(true);
+
+        for (String state : new String[]{"Pagada", "Pendiente"}) {
+            var current = invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest(state));
+            assertEquals(true, current.paymentRegistered());
+            assertEquals(state, current.paymentStatus());
+            assertEquals(org.springframework.http.HttpStatus.CONFLICT,
+                    assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                        () -> invoiceService.updateInvoice(42L, new InvoiceCreateRequest(8L, 9000.0))).status());
+            assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                    () -> invoiceService.deleteInvoice(42L));
+            assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                    () -> invoiceService.updateInvoiceStatus(42L, new InvoiceStatusUpdateRequest("Anulada")));
+            assertEquals(7L, invoice.getCustomerId());
+            assertEquals(1250.0, invoice.getTotal());
+        }
+        verify(invoiceRepository, never()).delete(any());
+        verify(paymentEvents, never()).save(any());
+        assertEquals("Pagada", invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")).paymentStatus());
+    }
+
+    @Test
+    void refusesToReopenUndatedLegacyPaymentOrReconfirmMismatchedSnapshot() {
+        var invoice = existingInvoice("Pagada");
+        when(invoiceRepository.findByIdForPaymentUpdate(42L)).thenReturn(Optional.of(invoice));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pendiente")));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.updateInvoice(42L, new InvoiceCreateRequest(7L, 5000.0)));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.deleteInvoice(42L));
+
+        var event = new PaymentReceiptEvent(invoice);
+        invoice.setTotal(1500.0);
+        invoice.setPaymentStatus("Pendiente");
+        when(paymentEvents.findById(42L)).thenReturn(Optional.of(event));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class,
+                () -> invoiceService.updatePaymentStatus(42L, new PaymentStatusUpdateRequest("Pagada")));
+        verify(paymentEvents, never()).save(any());
+        assertEquals("Pendiente", invoice.getPaymentStatus());
     }
 
     private InvoiceEntity existingInvoice(String paymentStatus) {
