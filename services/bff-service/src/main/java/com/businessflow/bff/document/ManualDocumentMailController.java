@@ -140,39 +140,45 @@ public class ManualDocumentMailController {
             log.warn("No se generó el adjunto del envío manual {}", key);
             throw failure(HttpStatus.INTERNAL_SERVER_ERROR, "No se pudo generar el PDF");
         }
-        try {
-            history.start(key, draft.ref().resource(), draft.ref().id(), draft.historyRevision());
-        } catch (DocumentMailHistory.HistoryConflict ex) {
-            throw failure(HttpStatus.CONFLICT, ex.getMessage());
-        } catch (SQLException ex) {
-            log.warn("No se inició el registro de correo {}", key);
-            throw failure(HttpStatus.SERVICE_UNAVAILABLE, "Correo no enviado: no se pudo iniciar el registro");
-        }
-
-        try {
-            var type = draft.ref().invoice() ? BusinessDocumentMail.DocumentType.INVOICE
-                    : BusinessDocumentMail.DocumentType.RECEIPT;
-            smtp.send(type, current.recipient(), current.filename(), attachment);
-        } catch (MailException | MessagingException ex) {
+        try (var smtpLease = history.openSendLease()) {
             try {
-                history.finish(key, DocumentMailHistory.State.SMTP_UNCONFIRMED);
-            } catch (SQLException auditError) {
-                log.warn("No se pudo cerrar el registro de correo {}", key);
+                history.start(key, draft.ref().resource(), draft.ref().id(), draft.historyRevision());
+            } catch (DocumentMailHistory.HistoryConflict ex) {
+                throw failure(HttpStatus.CONFLICT, ex.getMessage());
+            } catch (SQLException ex) {
+                log.warn("No se inició el registro de correo {}", key);
+                throw failure(HttpStatus.SERVICE_UNAVAILABLE, "Correo no enviado: no se pudo iniciar el registro");
             }
-            log.warn("SMTP no confirmó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
-            throw failure(HttpStatus.BAD_GATEWAY, "SMTP no confirmó el envío");
-        }
 
-        try {
-            history.finish(key, DocumentMailHistory.State.SMTP_ACCEPTED);
+            try {
+                var type = draft.ref().invoice() ? BusinessDocumentMail.DocumentType.INVOICE
+                        : BusinessDocumentMail.DocumentType.RECEIPT;
+                smtp.send(type, current.recipient(), current.filename(), attachment);
+            } catch (MailException | MessagingException ex) {
+                try {
+                    history.finish(key, DocumentMailHistory.State.SMTP_UNCONFIRMED);
+                } catch (SQLException auditError) {
+                    log.warn("No se pudo cerrar el registro de correo {}", key);
+                }
+                log.warn("SMTP no confirmó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
+                throw failure(HttpStatus.BAD_GATEWAY, "SMTP no confirmó el envío");
+            }
+
+            try {
+                history.finish(key, DocumentMailHistory.State.SMTP_ACCEPTED);
+            } catch (SQLException ex) {
+                log.error("SMTP aceptó el envío {}, pero no se pudo actualizar el historial", key);
+                throw failure(HttpStatus.SERVICE_UNAVAILABLE,
+                        "El servidor aceptó el correo, pero falló el registro. No vuelvas a enviarlo sin verificar");
+            }
+            log.info("SMTP aceptó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
+            return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                    .body(Map.of("status", "SMTP_ACCEPTED"));
         } catch (SQLException ex) {
-            log.error("SMTP aceptó el envío {}, pero no se pudo actualizar el historial", key);
+            log.warn("No se pudo obtener o cerrar el acceso exclusivo al historial de correo {}", key);
             throw failure(HttpStatus.SERVICE_UNAVAILABLE,
-                    "El servidor aceptó el correo, pero falló el registro. No vuelvas a enviarlo sin verificar");
+                    "No se pudo asegurar el historial de correo. Verifica el estado antes de reenviar");
         }
-        log.info("SMTP aceptó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
-        return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
-                .body(Map.of("status", "SMTP_ACCEPTED"));
     }
 
     private ManualDocumentMailTransport enabledTransport() {

@@ -61,6 +61,34 @@ jobs:
             sleep 15
           done
 
+      - name: Reconcile synthetic pending mail using packaged BFF CLI
+        if: matrix.module == 'services/bff-service'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn --batch-mode -f services/bff-service/pom.xml -DskipTests package
+          jar="$PWD/services/bff-service/target/bff-service-0.0.1-SNAPSHOT.jar"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          db="$work/history"
+          attempt=00000000-0000-0000-0000-000000000001
+          launcher=org.springframework.boot.loader.launch.PropertiesLauncher
+          java -Dloader.main=org.h2.tools.Shell -cp "$jar" "$launcher" \
+            -url "jdbc:h2:file:$db" -user sa -password "" \
+            -sql "CREATE TABLE document_mail_attempts (attempt_id VARCHAR(36) PRIMARY KEY, document_kind VARCHAR(8) NOT NULL, document_id VARCHAR(36) NOT NULL, state VARCHAR(20) NOT NULL, started_at BIGINT NOT NULL, finished_at BIGINT); INSERT INTO document_mail_attempts VALUES ('$attempt','invoices','17','STARTED',1,NULL);"
+          cli() {
+            java -Dloader.main=com.businessflow.bff.document.DocumentMailMaintenance -cp "$jar" "$launcher" --writers-stopped "$@"
+          }
+          cli list "$db" | grep -F "$attempt"
+          cli resolve "$db" "$attempt" PROVIDER_NOT_ACCEPTED ci-operator QA-SYNTHETIC-RECONCILIATION
+          pending=$(cli list "$db")
+          test -z "$pending"
+          if cli resolve "$db" "$attempt" PROVIDER_ACCEPTED ci-operator QA-DUPLICATE; then
+            echo 'Duplicate reconciliation unexpectedly succeeded'
+            exit 1
+          fi
+          echo 'QA_MAIL_RECONCILIATION PASS packaged offline utility, persistent reconciliation and duplicate refusal'
+
   frontend-build:
     name: React - Production build
     runs-on: ubuntu-latest

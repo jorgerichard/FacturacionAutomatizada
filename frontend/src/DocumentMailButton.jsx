@@ -27,6 +27,8 @@ export default function DocumentMailButton({ fetchWithAuth, kind, id, canSend })
     STARTED: 'Intento sin resultado registrado',
     SMTP_ACCEPTED: 'Aceptado por el servidor de correo',
     SMTP_UNCONFIRMED: 'El servidor no confirmó el envío',
+    PROVIDER_ACCEPTED: 'Reconciliado: proveedor confirmó aceptación (no entrega)',
+    PROVIDER_NOT_ACCEPTED: 'Reconciliado: proveedor confirmó no aceptación',
   };
 
   useEffect(() => {
@@ -74,11 +76,11 @@ export default function DocumentMailButton({ fetchWithAuth, kind, id, canSend })
       {historyError && <p role="alert">{historyError}</p>}
       {history && <section aria-label="Historial de correo">
         <p>La aceptación del servidor no confirma la entrega al destinatario.</p>
-        {history.some((entry) => entry.state === 'STARTED') && <p role="alert">Hay un intento sin resultado registrado. No se permite reenviar este documento hasta verificar el estado del correo.</p>}
+        {history.some((entry) => entry.state === 'STARTED' && !entry.resolution) && <p role="alert">Hay un intento sin resultado registrado. No se permite reenviar este documento hasta verificar el estado del correo.</p>}
         {history.length === 0 ? <p>No hay intentos registrados.</p> :
           <ul>{history.map((entry, index) => (
             <li key={`${entry.startedAt}-${index}`}>
-              {new Date(entry.finishedAt || entry.startedAt).toLocaleString('es-CL')} · {labels[entry.state] || 'Estado desconocido'}
+              {new Date(entry.reconciledAt || entry.finishedAt || entry.startedAt).toLocaleString('es-CL')} · {labels[entry.resolution || entry.state] || 'Estado desconocido'}
             </li>
           ))}</ul>}
       </section>}
