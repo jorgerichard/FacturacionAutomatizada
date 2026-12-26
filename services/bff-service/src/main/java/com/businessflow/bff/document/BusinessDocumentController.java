@@ -69,8 +69,10 @@ public class BusinessDocumentController {
                     if (response.headers().contentType().filter(MediaType.APPLICATION_JSON::isCompatibleWith).isEmpty()) {
                         return response.releaseBody().thenReturn(empty(HttpStatus.BAD_GATEWAY));
                     }
-                    return response.bodyToMono(JsonNode.class)
-                            .filter(body -> body.isObject() && id.equals(body.path("id").asText()))
+                    return response.bodyToMono(String.class)
+                            .map(BusinessDocumentController::decodeDocument)
+                            .filter(body -> body.isObject() && id.equals(body.path("id").asText())
+                                    && validAmount(resource, body))
                             .switchIfEmpty(Mono.error(new InvalidDocumentResponse()))
                             .flatMap(body -> Mono.fromCallable(() -> attachment(resource, id, body))
                                     .subscribeOn(Schedulers.boundedElastic()));
@@ -80,6 +82,23 @@ public class BusinessDocumentController {
                 .onErrorReturn(WebClientRequestException.class, empty(HttpStatus.BAD_GATEWAY))
                 .onErrorReturn(org.springframework.core.codec.DecodingException.class, empty(HttpStatus.BAD_GATEWAY))
                 .onErrorReturn(InvalidDocumentResponse.class, empty(HttpStatus.BAD_GATEWAY));
+    }
+
+    private static JsonNode decodeDocument(String payload) {
+        try {
+            JsonNode body = DocumentAmount.read(payload);
+            if (body == null) throw new InvalidDocumentResponse();
+            return body;
+        } catch (IOException ex) {
+            throw new InvalidDocumentResponse();
+        }
+    }
+
+    private static boolean validAmount(String resource, JsonNode body) {
+        String field = "invoices".equals(resource) ? "total" : "amount";
+        // A historical document with no recorded amount keeps its "Sin registro" rendering.
+        return !DocumentAmount.hasRecordedAmount(body, field)
+                || DocumentAmount.consistentAmount(body, field) != null;
     }
 
     private ResponseEntity<byte[]> attachment(String resource, String id, JsonNode body) throws IOException {

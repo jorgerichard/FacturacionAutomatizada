@@ -1,9 +1,6 @@
 package com.businessflow.bff.document;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectReader;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
@@ -49,9 +46,6 @@ public class ManualDocumentMailController {
     private static final Logger log = LoggerFactory.getLogger(ManualDocumentMailController.class);
     private static final Duration CONFIRMATION_TTL = Duration.ofMinutes(2);
     private static final int MAX_PREVIEWS = 128;
-    // Preserve the lexical precision of decimal amounts returned by the Gateway.
-    private static final ObjectReader EXACT_JSON = new ObjectMapper().reader()
-            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     private final WebClient gateway;
     private final BusinessDocumentPdf pdf;
     private final ObjectProvider<ManualDocumentMailTransport> transport;
@@ -212,9 +206,8 @@ public class ManualDocumentMailController {
 
         if (ref.invoice()) {
             // Historical invoices may legitimately have no recorded total.
-            if ((!document.path("total").isMissingNode() && !document.path("total").isNull()
-                    || !document.path("totalExact").isMissingNode() && !document.path("totalExact").isNull())
-                    && consistentAmount(document, "total") == null) {
+            if (DocumentAmount.hasRecordedAmount(document, "total")
+                    && DocumentAmount.consistentAmount(document, "total") == null) {
                 throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "El monto de la factura no es consistente");
             }
         } else {
@@ -223,8 +216,8 @@ public class ManualDocumentMailController {
                 throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "Falta una factura asociada válida");
             }
             JsonNode invoice = fetch("/api/invoices/" + invoiceId, auth);
-            BigDecimal invoiceTotal = consistentAmount(invoice, "total");
-            BigDecimal receiptAmount = consistentAmount(document, "amount");
+            BigDecimal invoiceTotal = DocumentAmount.consistentAmount(invoice, "total");
+            BigDecimal receiptAmount = DocumentAmount.consistentAmount(document, "amount");
             if (!invoiceId.equals(invoice.path("id").asText())
                     || !customerId.equals(invoice.path("customerId").asText())
                     || !"Pagada".equals(invoice.path("paymentStatus").asText())
@@ -253,19 +246,6 @@ public class ManualDocumentMailController {
         return new Snapshot(recipient, BusinessDocumentPdf.filename(ref.invoice(), ref.id(), document), document);
     }
 
-    // The PDF prefers the exact textual representation. If it is supplied,
-    // require it to agree with the JSON number before accepting a preview.
-    private static BigDecimal consistentAmount(JsonNode data, String field) {
-        JsonNode number = data.path(field);
-        if (!number.isNumber()) return null;
-        BigDecimal amount = number.decimalValue();
-        JsonNode exact = data.path(field + "Exact");
-        if (exact.isMissingNode()) return amount;
-        if (!exact.isTextual() || exact.asText().length() > 400
-                || !exact.asText().matches("-?[0-9]+(\\.[0-9]+)?")) return null;
-        return amount.compareTo(new BigDecimal(exact.asText())) == 0 ? amount : null;
-    }
-
     private JsonNode fetch(String path, String auth) {
         try {
             String payload = gateway.get().uri(path)
@@ -273,7 +253,7 @@ public class ManualDocumentMailController {
                     .accept(MediaType.APPLICATION_JSON)
                     .retrieve().bodyToMono(String.class)
                     .block(Duration.ofSeconds(5));
-            JsonNode data = payload == null ? null : EXACT_JSON.readTree(payload);
+            JsonNode data = payload == null ? null : DocumentAmount.read(payload);
             if (data == null || !data.isObject()) {
                 throw failure(HttpStatus.BAD_GATEWAY, "Respuesta inválida del Gateway");
             }

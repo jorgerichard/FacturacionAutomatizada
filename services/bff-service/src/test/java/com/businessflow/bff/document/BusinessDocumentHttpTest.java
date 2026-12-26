@@ -66,6 +66,26 @@ class BusinessDocumentHttpTest {
     }
 
     @Test
+    void preservesExactAmountsThroughDirectInvoiceAndReceiptDownload() throws IOException {
+        String expected = "999.999.999.999.999,9999";
+        assertPdf(get("/api/invoices/50/pdf", "allowed"), "factura-FAC-00050.pdf", expected);
+        assertPdf(get("/api/invoices/51/pdf", "allowed"), "factura-FAC-00051.pdf", expected);
+        assertPdf(get("/api/receipts/exact-amount/pdf", "allowed"), "boleta-exact-amount.pdf", expected);
+        assertPdf(get("/api/receipts/legacy-amount/pdf", "allowed"), "boleta-legacy-amount.pdf", expected);
+        assertPdf(get("/api/invoices/52/pdf", "allowed"), "factura-FAC-00052.pdf", "Sin registro");
+    }
+
+    @Test
+    void rejectsConflictingOrMalformedAmountsAndJsonWithoutAnAttachment() {
+        for (String path : java.util.List.of(
+                "/api/invoices/53/pdf", "/api/invoices/54/pdf", "/api/invoices/55/pdf",
+                "/api/receipts/conflict-amount/pdf", "/api/receipts/malformed-amount/pdf",
+                "/api/receipts/trailing-json/pdf")) {
+            assertNoPdf(get(path, "allowed"), HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    @Test
     void rejectsUnauthenticatedAndPreservesGatewayStatusWithoutPdf() {
         int before = gatewayRequests.get();
         var anonymous = http.getForEntity("/api/invoices/42/pdf", byte[].class);
@@ -203,6 +223,41 @@ class BusinessDocumentHttpTest {
                 case "/api/receipts/receipt-43" -> """
                     {"id":"receipt-43","invoiceId":"42","customerId":"7","amount":1234.50,
                     "createdAt":"2026-12-17T12:00:00Z","currency":"PEN","status":"VALIDATED"}
+                    """;
+                case "/api/invoices/50" -> """
+                    {"id":50,"number":"FAC-00050","total":999999999999999.9999,
+                     "totalExact":"999999999999999.9999","paymentStatus":"Pagada"}
+                    """;
+                case "/api/invoices/51" -> """
+                    {"id":51,"number":"FAC-00051","total":999999999999999.9999,"paymentStatus":"Pagada"}
+                    """;
+                case "/api/invoices/52" -> """
+                    {"id":52,"number":"FAC-00052","total":null,"totalExact":null,"paymentStatus":"Pendiente"}
+                    """;
+                case "/api/invoices/53" -> """
+                    {"id":53,"total":999999999999999.9999,"totalExact":"999999999999999.9998"}
+                    """;
+                case "/api/invoices/54" -> """
+                    {"id":54,"total":"24.5678","totalExact":"24.5678"}
+                    """;
+                case "/api/invoices/55" -> """
+                    {"id":55,"total":24.5678,"totalExact":null}
+                    """;
+                case "/api/receipts/exact-amount" -> """
+                    {"id":"exact-amount","amount":999999999999999.9999,"amountExact":"999999999999999.9999",
+                     "currency":"CLP","status":"VALIDATED"}
+                    """;
+                case "/api/receipts/legacy-amount" -> """
+                    {"id":"legacy-amount","amount":999999999999999.9999,"currency":"CLP","status":"VALIDATED"}
+                    """;
+                case "/api/receipts/conflict-amount" -> """
+                    {"id":"conflict-amount","amount":999999999999999.9999,"amountExact":"999999999999999.9998"}
+                    """;
+                case "/api/receipts/malformed-amount" -> """
+                    {"id":"malformed-amount","amount":24000,"amountExact":"24,000"}
+                    """;
+                case "/api/receipts/trailing-json" -> """
+                    {"id":"trailing-json","amount":24000} {"amount":1}
                     """;
                 case "/api/invoices/999" -> "{\"id\":42}";
                 default -> null;
