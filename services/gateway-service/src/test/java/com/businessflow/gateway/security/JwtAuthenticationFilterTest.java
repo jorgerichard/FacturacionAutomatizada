@@ -63,6 +63,51 @@ class JwtAuthenticationFilterTest {
         assertStatus(HttpMethod.GET, tokenFor(List.of("AUDITOR")), HttpStatus.FORBIDDEN);
     }
 
+    @Test
+    void rejectsMixedAndNonStringRolesRatherThanFilteringThemIntoAdmin() {
+        assertStatus(HttpMethod.POST, tokenFor(List.of("ADMIN", 7)), HttpStatus.FORBIDDEN);
+        assertStatus(HttpMethod.POST, tokenFor(List.of("ADMIN", "UNSUPPORTED")), HttpStatus.FORBIDDEN);
+        assertStatus(HttpMethod.GET, tokenFor(List.of(7)), HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void requiresIdentityAndBoundedLifetimeEvenWhenSignatureIsValid() {
+        Date now = new Date();
+        Date expires = new Date(now.getTime() + 60_000);
+        assertStatus(HttpMethod.GET, signed(null, now, expires), HttpStatus.UNAUTHORIZED);
+        assertStatus(HttpMethod.GET, signed(" ", now, expires), HttpStatus.UNAUTHORIZED);
+        assertStatus(HttpMethod.GET, signed("test-user", null, expires), HttpStatus.UNAUTHORIZED);
+        assertStatus(HttpMethod.GET, signed("test-user", now, null), HttpStatus.UNAUTHORIZED);
+        assertStatus(HttpMethod.GET, signed("test-user", now, new Date(now.getTime() - 1_000)), HttpStatus.UNAUTHORIZED);
+        assertStatus(HttpMethod.GET, signed("test-user", new Date(now.getTime() + 120_000),
+                new Date(now.getTime() + 180_000)), HttpStatus.UNAUTHORIZED);
+        assertStatus(HttpMethod.GET, signed("test-user", expires, now), HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void onlyAcceptsTheIssuersHs256Algorithm() {
+        String longKey = "fixture-signing-key-with-at-least-sixty-four-bytes-for-test-only-2026";
+        filter = new JwtAuthenticationFilter(longKey);
+        var secret = Keys.hmacShaKeyFor(longKey.getBytes(StandardCharsets.UTF_8));
+        var now = new Date();
+        var expiry = new Date(now.getTime() + 60_000);
+        String alternate = Jwts.builder().setSubject("test-user").claim("roles", List.of("ADMIN"))
+                .setIssuedAt(now).setExpiration(expiry).signWith(secret, SignatureAlgorithm.HS512).compact();
+        assertStatus(HttpMethod.POST, alternate, HttpStatus.UNAUTHORIZED);
+        String correct = Jwts.builder().setSubject("test-user").claim("roles", List.of("ADMIN"))
+                .setIssuedAt(now).setExpiration(expiry).signWith(secret, SignatureAlgorithm.HS256).compact();
+        assertAllowed(HttpMethod.POST, correct);
+    }
+
+    private String signed(String subject, Date issued, Date expires) {
+        var builder = Jwts.builder().claim("roles", List.of("ADMIN"));
+        if (subject != null) builder.setSubject(subject);
+        if (issued != null) builder.setIssuedAt(issued);
+        if (expires != null) builder.setExpiration(expires);
+        return builder.signWith(Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8)),
+                SignatureAlgorithm.HS256).compact();
+    }
+
     private void assertAllowed(HttpMethod method, String token) {
         AtomicBoolean forwarded = new AtomicBoolean();
         MockServerWebExchange exchange = exchange(method, token);
@@ -103,10 +148,11 @@ class JwtAuthenticationFilterTest {
         return tokenFor(List.of(role));
     }
 
-    private String tokenFor(List<String> roles) {
+    private String tokenFor(List<?> roles) {
         return Jwts.builder()
                 .setSubject("test-user")
                 .claim("roles", roles)
+                .setIssuedAt(new Date(System.currentTimeMillis()))
                 .setExpiration(new Date(System.currentTimeMillis() + 60_000))
                 .signWith(Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8)),
                         SignatureAlgorithm.HS256)

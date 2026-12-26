@@ -1,6 +1,7 @@
 package com.businessflow.gateway.security;
 
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -16,6 +17,7 @@ import reactor.core.publisher.Mono;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Set;
 
@@ -52,17 +54,26 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         String token = authorization.substring(7);
         try {
-            var claims = Jwts.parserBuilder()
+            var parsed = Jwts.parserBuilder()
                     .setSigningKey(signingKey)
                     .build()
-                    .parseClaimsJws(token)
-                    .getBody();
+                    .parseClaimsJws(token);
+            var claims = parsed.getBody();
+            Date issued = claims.getIssuedAt();
+            Date expires = claims.getExpiration();
+            long now = System.currentTimeMillis();
+            if (!SignatureAlgorithm.HS256.getValue().equals(parsed.getHeader().getAlgorithm())
+                    || claims.getSubject() == null || claims.getSubject().isBlank()
+                    || issued == null || expires == null || !expires.after(issued)
+                    || expires.getTime() <= now || issued.getTime() > now + 30_000) {
+                return unauthorized(exchange, "Identidad JWT invalida");
+            }
             Collection<?> tokenRoles = claims.get("roles", List.class);
-            if (tokenRoles == null) {
+            if (tokenRoles == null || tokenRoles.isEmpty()
+                    || tokenRoles.stream().anyMatch(role -> !(role instanceof String) || !ALLOWED_ROLES.contains(role))) {
                 return forbidden(exchange);
             }
             Set<String> roles = tokenRoles.stream()
-                    .filter(String.class::isInstance)
                     .map(String.class::cast)
                     .collect(java.util.stream.Collectors.toSet());
             if (!ALLOWED_ROLES.containsAll(roles) || roles.isEmpty()) {
@@ -74,10 +85,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             if (!authorized) {
                 return forbidden(exchange);
             }
-            return chain.filter(exchange);
-        } catch (Exception ex) {
+        } catch (RuntimeException ex) {
             return unauthorized(exchange, "Token JWT invalido o expirado");
         }
+        return chain.filter(exchange);
     }
 
     private boolean isPublic(String path) {

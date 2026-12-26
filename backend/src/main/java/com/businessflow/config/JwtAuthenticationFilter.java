@@ -29,22 +29,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authorizationHeader = request.getHeader("Authorization");
         if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
             String token = authorizationHeader.substring(7);
-            if (jwtService.validateToken(token)) {
-                String username = jwtService.getUsername(token);
-                List<String> roles = jwtService.getRoles(token);
-                if (roles == null) {
-                    filterChain.doFilter(request, response);
-                    return;
-                }
-                List<SimpleGrantedAuthority> authorities = roles.stream()
-                        .filter(role -> role.equals("ADMIN") || role.equals("USER"))
+            JwtService.Identity identity;
+            try {
+                identity = jwtService.verify(token);
+            } catch (RuntimeException ex) {
+                // Malformed signed claims must not yield a partially authenticated session.
+                identity = null;
+            }
+            if (identity != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                List<SimpleGrantedAuthority> authorities = identity.roles().stream()
                         .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
                         .toList();
-                if (SecurityContextHolder.getContext().getAuthentication() == null) {
-                    var authentication = new UsernamePasswordAuthenticationToken(username, null, authorities);
-                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                }
+                var authentication = new UsernamePasswordAuthenticationToken(identity.username(), null, authorities);
+                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         }
 
