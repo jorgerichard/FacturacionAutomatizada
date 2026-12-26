@@ -1,5 +1,6 @@
 package com.businessflow.controller;
 
+import java.math.BigDecimal;
 import com.businessflow.dto.InventoryItemCreateRequest;
 import com.businessflow.dto.InventoryItemResponse;
 import com.businessflow.service.InventoryService;
@@ -31,7 +32,7 @@ class InventoryControllerTest {
 
     @Test
     void shouldReturnInventory() throws Exception {
-        given(inventoryService.listInventory()).willReturn(List.of(new InventoryItemResponse(1L, "Monitor 24", "MON-24", 12, 179990.0)));
+        given(inventoryService.listInventory()).willReturn(List.of(new InventoryItemResponse(1L, "Monitor 24", "MON-24", 12, new BigDecimal("179990.0"))));
 
         mockMvc.perform(get("/api/inventory"))
                 .andExpect(status().isOk())
@@ -40,12 +41,19 @@ class InventoryControllerTest {
 
     @Test
     void shouldCreateInventoryItem() throws Exception {
-        given(inventoryService.createInventoryItem(any(InventoryItemCreateRequest.class))).willReturn(new InventoryItemResponse(2L, "Teclado", "TEC-01", 8, 59990.0));
+        given(inventoryService.createInventoryItem(any(InventoryItemCreateRequest.class))).willReturn(new InventoryItemResponse(2L, "Teclado", "TEC-01", 8, new BigDecimal("59990.0")));
 
         mockMvc.perform(post("/api/inventory")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Teclado\",\"sku\":\"TEC-01\",\"stock\":8,\"price\":59990.0}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.name").value("Teclado"));
+    }
+    @Test
+    void malformedDecimalIsBadRequest() throws Exception {
+        mockMvc.perform(post("/api/inventory").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"QA\",\"sku\":\"QA\",\"stock\":3,\"price\":\"NaN\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").exists());
     }
 }

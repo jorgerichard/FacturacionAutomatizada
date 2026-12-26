@@ -1,0 +1,38 @@
+name: BusinessFlow receipt design preview
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/receipt-design-preview.yml
+      - services/bff-service/src/main/java/com/businessflow/bff/document/BusinessDocumentPdf.java
+      - services/bff-service/src/test/java/com/businessflow/bff/document/BusinessReceiptLayoutTest.java
+
+permissions:
+  contents: read
+
+jobs:
+  receipt-design-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: services/bff-service/pom.xml
+      - name: Validate production PDF renderer with synthetic receipts only
+        run: |
+          mvn --batch-mode --no-transfer-progress -f services/bff-service/pom.xml \
+            -Dtest=BusinessReceiptLayoutTest \
+            -Dbusinessflow.receiptEvidenceDir="$RUNNER_TEMP/receipt-design-preview" test
+      - name: Upload actual generated PDF and PNG previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: receipt-design-preview
+          path: ${{ runner.temp }}/receipt-design-preview/
+          if-no-files-found: error
+          retention-days: 14

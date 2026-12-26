@@ -8,7 +8,7 @@ Separar los módulos de negocio en servicios pequeños y desplegables, mantenien
 
 Se ha avanzado en la base de infraestructura y en la preparación del ecosistema de microservicios:
 
-- Se levantan servicios Spring Boot independientes para autenticación, clientes, catálogo, facturación y gateway.
+- Se levantan servicios Spring Boot independientes para autenticación, clientes, facturación y gateway. El esqueleto Catalog solo arranca con el perfil `catalog-lab`; Productos, Inventario y Ventas siguen en el backend con MySQL como fuente de verdad.
 - Ya existe una base de infraestructura con MySQL, Redis y RabbitMQ en Docker.
 - Se incorporó observabilidad con Prometheus, Grafana, Node Exporter, cAdvisor y exporters de Redis y RabbitMQ.
 - Se definieron patrones de resiliencia para integraciones tributarias y publicación de eventos.

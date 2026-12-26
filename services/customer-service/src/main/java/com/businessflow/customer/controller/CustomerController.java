@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/customers")
@@ -29,6 +30,11 @@ public class CustomerController {
     @GetMapping
     public List<CustomerResponse> list() {
         return customerService.list();
+    }
+
+    @GetMapping("/count")
+    public Map<String, Long> countCustomers() {
+        return Map.of("count", customerService.countCustomers());
     }
 
     @GetMapping("/{id}")
@@ -46,6 +52,14 @@ public class CustomerController {
     public CustomerResponse update(@PathVariable Long id, @RequestBody CustomerRequest request) {
         return customerService.update(id, request);
     }
+
+    @PutMapping("/{id}/active")
+    public CustomerResponse setActive(@PathVariable Long id, @RequestBody ActivationRequest request) {
+        if (request == null || request.active() == null) throw new IllegalArgumentException("El estado activo es obligatorio");
+        return customerService.setActive(id, request.active());
+    }
+
+    public record ActivationRequest(Boolean active) { }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

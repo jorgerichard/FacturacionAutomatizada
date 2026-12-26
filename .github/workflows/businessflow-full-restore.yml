@@ -1,0 +1,75 @@
+name: BusinessFlow - full cold persistence recovery
+
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/businessflow-full-restore.yml
+      - scripts/ci-full-persistence-restore.py
+      - docs/QA_RESTAURACION_PERSISTENCIA.md
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-persistence-recovery:
+    if: github.repository == 'jorgerichard/FacturacionAutomatizada' && github.ref == 'refs/heads/feature/payment-receipt-flow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DB_PASSWORD: qafullrestore-only-database-password
+      MYSQL_ROOT_PASSWORD: qafullrestore-only-root-password
+      RABBITMQ_PASSWORD: qafullrestore-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: qafullrestore-only-monitor-password
+      JWT_SECRET: qafullrestore-only-fixture-jwt-not-for-real-environments
+      ADMIN_SERVER_PASSWORD: qafullrestore-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: qafullrestore-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: qafullrestore-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: QAfullrestore-only-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: qafullrestore-user@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: QAfullrestore-only-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      DOCUMENT_MAIL_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: 4c41a758b70bac1c0b86211997c5b218cd9800d6
+          path: qafullrestore-candidate
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            qafullrestore-candidate/backend/pom.xml
+            qafullrestore-candidate/services/bff-service/pom.xml
+
+      - name: Build pinned synthetic application jars
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/ci-full-persistence-restore.py
+          mvn --batch-mode --no-transfer-progress -f qafullrestore-candidate/services/bff-service/pom.xml -DskipTests package
+          mvn --batch-mode --no-transfer-progress -f qafullrestore-candidate/backend/pom.xml -DskipTests package
+
+      - name: Restore MySQL, mail history and both broker volumes in a new isolated project
+        run: |
+          set +e
+          python3 -u scripts/ci-full-persistence-restore.py qafullrestore-candidate > "$RUNNER_TEMP/full-recovery.log" 2>&1
+          status=$?
+          set -e
+          grep '^QA_FULL_RESTORE ' "$RUNNER_TEMP/full-recovery.log" || true
+          if [ "$status" -ne 0 ]; then
+            tail -100 "$RUNNER_TEMP/full-recovery.log"
+            exit "$status"
+          fi
+          for marker in SMTP_UNCONFIRMED_SOURCE MAIL_HISTORY_SOURCE COLD_BACKUP BROKERS_RESTORED H2_HISTORY SMTP_UNCONFIRMED_RESTORED END_TO_END; do
+            grep -F "QA_FULL_RESTORE $marker PASS" "$RUNNER_TEMP/full-recovery.log"
+          done

@@ -18,8 +18,9 @@ public class ReceiptController {
     }
 
     @PostMapping
-    public ResponseEntity<Receipt> create(@RequestBody Receipt receipt) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(receiptService.create(receipt));
+    public ResponseEntity<Receipt> create(@RequestBody ReceiptService.ManualRequest receipt) {
+        var result = receiptService.create(receipt);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.receipt());
     }
 
     @GetMapping

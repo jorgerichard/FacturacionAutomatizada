@@ -1,0 +1,74 @@
+name: BusinessFlow - coordinated decimal migration recovery
+
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths:
+      - .github/workflows/businessflow-decimal-restore.yml
+      - scripts/ci-decimal-versioned-restore.py
+      - docs/QA_RESTAURACION_DECIMAL.md
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-decimal-recovery:
+    if: github.repository == 'jorgerichard/FacturacionAutomatizada' && github.ref == 'refs/heads/feature/payment-receipt-flow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DB_PASSWORD: qadecimal-only-database-password
+      MYSQL_ROOT_PASSWORD: qadecimal-only-root-password
+      RABBITMQ_PASSWORD: qadecimal-only-amqp-password
+      RABBITMQ_MONITOR_PASSWORD: qadecimal-only-monitor-password
+      JWT_SECRET: qadecimal-only-fixture-jwt-not-for-real-environments
+      ADMIN_SERVER_PASSWORD: qadecimal-only-admin-server-password
+      GRAFANA_ADMIN_PASSWORD: qadecimal-only-grafana-password
+      BUSINESSFLOW_SEED_ADMIN_USERNAME: qadecimal-admin@example.test
+      BUSINESSFLOW_SEED_ADMIN_PASSWORD: QAdecimal-only-admin-2026
+      BUSINESSFLOW_SEED_USER_USERNAME: qadecimal-user@example.test
+      BUSINESSFLOW_SEED_USER_PASSWORD: QAdecimal-only-user-2026
+      BUSINESSFLOW_SEED_DEMO_DATA_ENABLED: 'false'
+      BUSINESSFLOW_KAFKA_SALES_ENABLED: 'false'
+      DOCUMENT_MAIL_ENABLED: 'false'
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: 1d1f72ea86f133f2380f466ac694696a9516f747
+          path: qadecimal-baseline
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: a708ec7bea35855bfe6913c1b779f8a2b6077c2a
+          path: qadecimal-candidate
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            qadecimal-baseline/backend/pom.xml
+            qadecimal-baseline/services/bff-service/pom.xml
+            qadecimal-candidate/backend/pom.xml
+            qadecimal-candidate/services/bff-service/pom.xml
+
+      - name: Build pinned synthetic application jars
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/ci-decimal-versioned-restore.py
+          for path in qadecimal-baseline qadecimal-candidate; do
+            mvn --batch-mode --no-transfer-progress -f "$path/services/bff-service/pom.xml" -DskipTests package
+            mvn --batch-mode --no-transfer-progress -f "$path/backend/pom.xml" -DskipTests package
+          done
+
+      - name: Baseline backup, coordinated upgrade, post-upgrade backup and rollback
+        run: python3 -u scripts/ci-decimal-versioned-restore.py qadecimal-baseline qadecimal-candidate

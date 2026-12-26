@@ -11,6 +11,8 @@ public class RabbitBillingConfig {
     public static final String BILLING_EXCHANGE = "billing-events";
     public static final String INVOICE_CREATED_ROUTING_KEY = "invoice.created";
 
+    public static final String INVOICE_PAID_ROUTING_KEY = "invoice.paid";
+
     @Bean
     public TopicExchange billingExchange() {
         return new TopicExchange(BILLING_EXCHANGE, true, false);

@@ -46,6 +46,7 @@ public class RabbitEventPublisher {
         payload.put("invoiceId", receipt.getInvoiceId());
         payload.put("customerId", receipt.getCustomerId());
         payload.put("amount", receipt.getAmount());
+        payload.put("amountExact", receipt.getAmountExact());
         payload.put("currency", receipt.getCurrency());
         payload.put("status", receipt.getStatus());
         return payload;

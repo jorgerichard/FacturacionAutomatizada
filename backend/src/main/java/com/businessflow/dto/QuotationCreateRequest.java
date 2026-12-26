@@ -1,4 +1,5 @@
 package com.businessflow.dto;
 
-public record QuotationCreateRequest(String customerName, String productName, Integer quantity) {
-}
+import java.math.BigDecimal;
+
+public record QuotationCreateRequest(String customerName, BigDecimal productId, BigDecimal quantity, BigDecimal customerId) {}

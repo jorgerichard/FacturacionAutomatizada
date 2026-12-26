@@ -1,4 +1,7 @@
 package com.businessflow.dto;
 
-public record InventoryItemCreateRequest(String name, String sku, Integer stock, Double price) {
+import java.math.BigDecimal;
+import com.fasterxml.jackson.databind.JsonNode;
+
+public record InventoryItemCreateRequest(String name, String sku, JsonNode stock, BigDecimal price) {
 }

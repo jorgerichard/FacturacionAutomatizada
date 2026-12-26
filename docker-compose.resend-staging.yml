@@ -1,0 +1,16 @@
+# Optional override for a disposable environment with synthetic records only.
+# This file is never selected by the production or default commands.
+services:
+  bff-service:
+    environment:
+      BUSINESSFLOW_DOCUMENT_MAIL_ENABLED: "true"
+      BUSINESSFLOW_DOCUMENT_MAIL_HOST: smtp.resend.com
+      BUSINESSFLOW_DOCUMENT_MAIL_PORT: "587"
+      BUSINESSFLOW_DOCUMENT_MAIL_FROM: ${RESEND_STAGING_FROM:?Set the approved Resend staging sender}
+      BUSINESSFLOW_DOCUMENT_MAIL_USERNAME: resend
+      BUSINESSFLOW_DOCUMENT_MAIL_PASSWORD: ${RESEND_STAGING_API_KEY:?Inject the Resend staging key securely}
+      BUSINESSFLOW_DOCUMENT_MAIL_REQUIRE_STARTTLS: "true"
+      BUSINESSFLOW_DOCUMENT_MAIL_REQUIRED_TEST_RECIPIENT: ${RESEND_STAGING_RECIPIENT:?Set the single approved staging recipient}
+  receipt-service:
+    environment:
+      RECEIPT_MAIL_LEGACY_AUTO_ENABLED: "false"

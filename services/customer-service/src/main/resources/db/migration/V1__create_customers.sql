@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS customers (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(255) NOT NULL,
+    rut VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_customers_rut UNIQUE (rut)
+);

@@ -1,4 +1,5 @@
 package com.businessflow.dto;
 
-public record ProductUpdateRequest(String name, String sku, Double price) {
+import java.math.BigDecimal;
+public record ProductUpdateRequest(String name, String sku, BigDecimal price) {
 }

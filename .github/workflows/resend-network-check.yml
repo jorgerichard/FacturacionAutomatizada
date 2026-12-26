@@ -1,0 +1,56 @@
+name: BusinessFlow - SMTP connectivity only
+on:
+  push:
+    branches: [feature/payment-receipt-flow]
+    paths: [.github/workflows/resend-network-check.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  smtp-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify DNS, SMTP and STARTTLS from a Docker bridge without sending
+        run: |
+          docker run --rm -i python:3.12-slim python -u - <<'PY'
+          import concurrent.futures
+          import smtplib
+          import socket
+          import ssl
+
+          host = "smtp.resend.com"
+
+          def probe(port):
+              stage = "DNS"
+              try:
+                  socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                  stage = "TCP/SMTP greeting"
+                  with smtplib.SMTP(host, port, timeout=7) as smtp:
+                      stage = "EHLO"
+                      code, _ = smtp.ehlo()
+                      if code != 250:
+                          return port, stage, f"SMTP_{code}"
+                      stage = "STARTTLS"
+                      if not smtp.has_extn("starttls"):
+                          return port, stage, "NOT_OFFERED"
+                      smtp.starttls(context=ssl.create_default_context())
+                      stage = "EHLO after STARTTLS"
+                      code, _ = smtp.ehlo()
+                      if code != 250:
+                          return port, stage, f"SMTP_{code}"
+                      return port, "STARTTLS", "PASS"
+              except smtplib.SMTPResponseException as exc:
+                  return port, stage, f"SMTP_{exc.smtp_code}"
+              except (OSError, smtplib.SMTPException) as exc:
+                  return port, stage, type(exc).__name__
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              results = list(pool.map(probe, (587, 2587)))
+          for port, stage, result in results:
+              print(f"{host}:{port} stage={stage} result={result}")
+          print("No SMTP authentication or mail submission was attempted.")
+          if not any(result == "PASS" for _, _, result in results):
+              raise SystemExit(1)
+          PY
