@@ -1,5 +1,6 @@
 groups:
   - name: receipt-payment-quarantine
+    interval: 15s
     rules:
       - alert: ReceiptPaymentQuarantined
         expr: sum by (reason) (increase(businessflow_receipt_payment_quarantine_total{outcome="confirmed"}[15m])) > 0

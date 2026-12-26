@@ -1,0 +1,57 @@
+rule_files:
+  - receipt-alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'businessflow_receipt_payment_quarantine_total{outcome="confirmed",reason="PAYMENT_MISMATCH"}'
+        values: '0 0 1 1 1'
+      - series: 'businessflow_receipt_payment_quarantine_total{outcome="confirmed",reason="NO_VERIFIABLE_PAYMENT"}'
+        values: '0 0 0 1 1'
+      - series: 'businessflow_receipt_payment_quarantine_total{outcome="failed",reason="INVALID_EVENT"}'
+        values: '0 0 1 1 1'
+      - series: 'up{job="spring-boot-apps",instance="receipt-service:8087"}'
+        values: '1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ReceiptPaymentQuarantined
+        exp_alerts:
+          - exp_labels:
+              reason: PAYMENT_MISMATCH
+              severity: warning
+            exp_annotations:
+              summary: "Se confirmó una publicación de pago en cuarentena"
+              description: "Revisar el broker y el registro histórico de Billing. No republicar automáticamente."
+          - exp_labels:
+              reason: NO_VERIFIABLE_PAYMENT
+              severity: warning
+            exp_annotations:
+              summary: "Se confirmó una publicación de pago en cuarentena"
+              description: "Revisar el broker y el registro histórico de Billing. No republicar automáticamente."
+      - eval_time: 1m
+        alertname: ReceiptQuarantinePublicationFailed
+        exp_alerts:
+          - exp_labels:
+              reason: INVALID_EVENT
+              severity: critical
+            exp_annotations:
+              summary: "No se confirmó una publicación de cuarentena"
+              description: "Comprobar conectividad y enrutamiento; la entrega original debe seguir reintentable."
+      - eval_time: 1m
+        alertname: ReceiptMetricsUnavailable
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'up{job="spring-boot-apps",instance="receipt-service:8087"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ReceiptMetricsUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: spring-boot-apps
+              instance: 'receipt-service:8087'
+              severity: critical
+            exp_annotations:
+              summary: "Receipt Service no está siendo observado"
+              description: "No interpretar ausencia de métricas como cero eventos."

@@ -22,3 +22,5 @@ Desde el servidor local, abrir Prometheus en http://127.0.0.1:9091/alerts. Las r
 
 ## Pruebas previstas
 La prueba unitaria verifica que solo una confirmación positiva no devuelta incrementa el contador confirmado; NACK y devoluciones incrementan el de fallo; la etiqueta inesperada cae en OTHER. El flujo CI usa una instancia aislada de Prometheus, una lectura inicial de cero, dos eventos de pago ficticios y comprueba tanto la métrica por motivo como las alertas. Además mantiene las aserciones sobre boleta auténtica única y ausencia de boletas falsas. No se envía ningún DTE al SII.
+
+Las reglas se evalúan cada 15 segundos. CI ejecuta `promtool check config` y `promtool test rules` con casos deterministas; la validación de ejecución exige que ambos motivos aparezcan en la expresión PromQL y en el estado firing de la API de reglas, no solamente que exista una métrica. Si no aparecen, se conserva el estado de las reglas como diagnóstico.
