@@ -15,9 +15,8 @@ import com.businessflow.receipt.model.Receipt;
 import com.businessflow.receipt.integration.InvoicePaidListener;
 import com.businessflow.receipt.repository.ReceiptRepository;
 import com.businessflow.receipt.service.ReceiptEmailService;
-import org.springframework.amqp.AmqpRejectAndDontRequeueException;
+import com.businessflow.receipt.integration.PaymentEventQuarantine;
 
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -54,11 +53,21 @@ class ReceiptServiceApplicationTest {
     @MockBean
     private RabbitEventPublisher rabbitEventPublisher;
 
+    @MockBean
+    private PaymentEventQuarantine quarantine;
+
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
-        when(billingIntegrationClient.requireReceiptSource("42")).thenReturn(
-                new BillingIntegrationClient.ReceiptSource(42L, "FAC-00042", 7L, "Cliente QA",
-                        new BigDecimal("1250.50"), "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
+        var source42 = new BillingIntegrationClient.ReceiptSource(42L, "FAC-00042", 7L, "Cliente QA",
+                new BigDecimal("1250.50"), "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z"));
+        when(billingIntegrationClient.requireReceiptSource("42")).thenReturn(source42);
+        when(billingIntegrationClient.requirePaymentEventSource("42")).thenReturn(source42);
+        when(billingIntegrationClient.requirePaymentEventSource("527")).thenReturn(
+                new BillingIntegrationClient.ReceiptSource(527L, "FAC-00527", 7L, "Cliente de prueba",
+                        new BigDecimal("24000"), "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
+        when(billingIntegrationClient.requirePaymentEventSource("528")).thenReturn(
+                new BillingIntegrationClient.ReceiptSource(528L, "FAC-00528", 7L, "Cliente QA",
+                        new BigDecimal("999999999999999.9999"), "CLP", java.time.Instant.parse("2026-12-17T12:00:00Z")));
     }
 
     @Test
@@ -74,8 +83,8 @@ class ReceiptServiceApplicationTest {
                 .singleElement().satisfies(row -> assertThat(row.getAmount()).isEqualByComparingTo(max));
         var conflicting = new java.util.HashMap<>(event);
         conflicting.put("totalExact", "999999999999999.9998");
-        assertThatThrownBy(() -> paidListener.handleInvoicePaid(conflicting))
-                .isInstanceOf(AmqpRejectAndDontRequeueException.class);
+        paidListener.handleInvoicePaid(conflicting);
+        verify(quarantine).store(conflicting, "INVALID_EVENT");
         verifyNoInteractions(receiptEmailService);
     }
 
@@ -168,8 +177,9 @@ class ReceiptServiceApplicationTest {
                 "invoiceId", 527, "invoiceNumber", "FAC-00527", "customerId", 7,
                 "customerName", "Cliente de prueba", "total", 24000, "currency", "CLP",
                 "confirmedAt", "2026-12-17T12:00:00Z");
-        assertThatThrownBy(() -> paidListener.handleInvoicePaid(Map.of("eventType", "INVOICE_CREATED")))
-                .isInstanceOf(AmqpRejectAndDontRequeueException.class);
+        var legacyEvent = Map.<String, Object>of("eventType", "INVOICE_CREATED");
+        paidListener.handleInvoicePaid(legacyEvent);
+        verify(quarantine).store(legacyEvent, "INVALID_EVENT");
         assertThat(receipts.findAll()).noneMatch(receipt -> "527".equals(receipt.getInvoiceId()));
 
         paidListener.handleInvoicePaid(event);

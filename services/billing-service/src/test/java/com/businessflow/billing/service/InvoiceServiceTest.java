@@ -231,6 +231,9 @@ class InvoiceServiceTest {
         var event = new PaymentReceiptEvent(invoice);
         when(paymentEvents.findById(42L)).thenReturn(Optional.of(event));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.receiptSource(42L));
+        var delayed = invoiceService.recordedPaymentSource(42L);
+        assertEquals(event.getConfirmedAt(), delayed.confirmedAt());
+        assertEquals(7L, delayed.customerId());
 
         invoice.setPaymentStatus("Pagada");
         var source = invoiceService.receiptSource(42L);
@@ -242,6 +245,7 @@ class InvoiceServiceTest {
 
         invoice.setTotal(new BigDecimal("99.0"));
         assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.receiptSource(42L));
+        assertThrows(SalesInvoiceSourceClient.SourceRejected.class, () -> invoiceService.recordedPaymentSource(42L));
         verify(paymentEvents, never()).save(any());
     }
 

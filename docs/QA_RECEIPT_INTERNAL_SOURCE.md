@@ -4,7 +4,7 @@ La información canónica para recuperar una boleta deja de publicarse en `/api/
 
 ## Configuración antes de actualizar un entorno
 - Generar un valor aleatorio exclusivo de 32 bytes; por ejemplo, en PowerShell con Node instalado: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Copiarlo a RECEIPT_BILLING_INTERNAL_TOKEN en el archivo local .env (no pegar en chat ni versionarlo). No reutilizar JWT_SECRET, contraseñas de BD ni SMTP.
-- Compose lo entrega solamente a Billing y Receipt. Reiniciar ambas versiones conjuntamente tras respaldar y probar la migración. Sin valor válido, la recuperación manual responde 503 y no consulta facturas; la generación automática por el evento RabbitMQ y demás módulos no cambian.
+- Compose lo entrega solamente a Billing y Receipt. Reiniciar ambas versiones conjuntamente tras respaldar y probar la migración. Sin valor válido, la recuperación manual responde 503; desde la verificación de eventos RabbitMQ, la generación automática también queda pendiente con reintento (no se descarta el mensaje ni se emite una boleta sin verificar).
 - Rotar de forma coordinada. Nunca incluir la credencial en logs, interfaz, URLs o archivos versionados. Transportar por red interna; antes de producción, configurar TLS/mTLS y un gestor de secretos.
 
 ## Pruebas y límites

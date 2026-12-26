@@ -209,6 +209,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import concurrent.futures
+          import base64
           import email
           import email.policy
           import json
@@ -311,6 +312,39 @@ jobs:
           assert source_code('curl -s -o /dev/null -w "%{http_code}" -H "X-BusinessFlow-Receipt-Token: wrong-fixture-token" "$1"') == "403"
           assert source_code('curl -s -o /dev/null -w "%{http_code}" -H "X-BusinessFlow-Receipt-Token: $RECEIPT_BILLING_INTERNAL_TOKEN" "$1"') == "200"
           print("QA_RECEIPT_INTERNAL_SOURCE PASS public route absent, missing/wrong credential refused, authorized internal source verified", flush=True)
+
+          # Send two adversarial *synthetic* payment envelopes only to the isolated local broker.
+          # Never create an invoice outside this disposable Compose project.
+          def broker(path, payload):
+              credentials = (os.environ.get("RABBITMQ_USERNAME", "businessflow")
+                             + ":" + os.environ["RABBITMQ_PASSWORD"]).encode()
+              headers = {"Authorization": "Basic " + base64.b64encode(credentials).decode(),
+                         "Content-Type": "application/json"}
+              req = urllib.request.Request("http://127.0.0.1:15672/api" + path,
+                      data=json.dumps(payload).encode(), headers=headers, method="POST")
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  return json.load(response)
+          event = {"eventType": "INVOICE_PAID", "invoiceId": int(invoice_id),
+                   "invoiceNumber": invoice["number"], "customerId": customer["id"],
+                   "customerName": customer["name"], "total": 12501, "totalExact": "12501",
+                   "currency": "CLP", "confirmedAt": receipts[0]["createdAt"]}
+          missing = {**event, "invoiceId": 999999999, "invoiceNumber": "FAC-SYNTHETIC"}
+          for forged in (event, missing):
+              result = broker("/exchanges/%2F/billing-events/publish",
+                  {"properties": {"delivery_mode": 2, "content_type": "application/json"},
+                   "routing_key":"invoice.paid", "payload":json.dumps(forged), "payload_encoding":"string"})
+              assert result["routed"] is True
+          def quarantine_records():
+              captured = broker("/queues/%2F/receipt.invoice.paid.quarantine/get",
+                  {"count":20, "ackmode":"ack_requeue_true", "encoding":"auto", "truncate":50000})
+              records = [json.loads(row["payload"]) for row in captured]
+              pairs = {(row["event"]["invoiceId"], row["reason"]) for row in records}
+              expected = {(int(invoice_id), "PAYMENT_MISMATCH"), (999999999, "NO_VERIFIABLE_PAYMENT")}
+              return records if expected.issubset(pairs) else None
+          wait_for("Payment event quarantine", quarantine_records, seconds=40)
+          assert len(matching_receipts()) == 1 and matching_receipts()[0]["amount"] == 12500
+          assert not any(str(row["invoiceId"]) == "999999999" for row in api("/receipts", token=token))
+          print("QA_PAYMENT_EVENT_SOURCE PASS forged payment mismatch and missing ledger quarantined; no fabricated or duplicate receipt", flush=True)
 
           pdfs = {}
           correlations = {}

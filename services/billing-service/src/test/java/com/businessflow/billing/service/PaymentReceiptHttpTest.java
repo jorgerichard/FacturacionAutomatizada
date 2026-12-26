@@ -81,5 +81,22 @@ class PaymentReceiptHttpTest {
         assertThat(source.getBody()).containsEntry("customerId", 7);
         assertThat(source.getHeaders().getCacheControl()).isEqualTo("no-store");
         assertThat(http.getForEntity(internal, Map.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String eventSource = "/internal/invoices/" + id + "/payment-event-source";
+        assertThat(http.getForEntity(eventSource, Map.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(http.exchange(eventSource, HttpMethod.GET, new HttpEntity<>(wrong), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.exchange(eventSource, HttpMethod.GET, new HttpEntity<>(correct), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        // Previously approved status correction cannot erase the recorded first payment
+        // or invalidate a legitimate delayed RabbitMQ event.
+        assertThat(http.exchange(paymentPath, HttpMethod.PUT,
+                new HttpEntity<>(Map.of("paymentStatus", "Pendiente")), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(http.exchange(internal, HttpMethod.GET, new HttpEntity<>(correct), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        var delayed = http.exchange(eventSource, HttpMethod.GET, new HttpEntity<>(correct), Map.class);
+        assertThat(delayed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(delayed.getBody()).isEqualTo(source.getBody());
+        assertThat(events.count()).isEqualTo(1);
     }
 }

@@ -58,6 +58,14 @@ public class BillingIntegrationClient {
     }
 
     public ReceiptSource requireReceiptSource(String invoiceId) {
+        return requireSource(invoiceId, "/receipt-source");
+    }
+
+    public ReceiptSource requirePaymentEventSource(String invoiceId) {
+        return requireSource(invoiceId, "/payment-event-source");
+    }
+
+    private ReceiptSource requireSource(String invoiceId, String action) {
         if (invoiceId == null || invoiceId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El ID de la factura es obligatorio");
         }
@@ -78,7 +86,7 @@ public class BillingIntegrationClient {
             var headers = new HttpHeaders();
             headers.set("X-BusinessFlow-Receipt-Token", internalToken);
             ResponseEntity<ReceiptSource> response = restTemplate.exchange(
-                    billingServiceUrl + "/internal/invoices/" + numericInvoiceId + "/receipt-source",
+                    billingServiceUrl + "/internal/invoices/" + numericInvoiceId + action,
                     HttpMethod.GET, new HttpEntity<Void>(headers), ReceiptSource.class
             );
             if (!response.getStatusCode().is2xxSuccessful()) {

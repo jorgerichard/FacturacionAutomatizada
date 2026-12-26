@@ -32,7 +32,19 @@ public class InternalReceiptSourceController {
     @GetMapping("/{id}/receipt-source")
     public ResponseEntity<InvoiceService.ReceiptSource> source(@PathVariable Long id,
             @RequestHeader(value = HEADER, required = false) String supplied) {
-        // Missing configuration disables recovery only; never use a default key.
+        authenticate(supplied);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(invoices.receiptSource(id));
+    }
+
+    @GetMapping("/{id}/payment-event-source")
+    public ResponseEntity<InvoiceService.ReceiptSource> paymentEventSource(@PathVariable Long id,
+            @RequestHeader(value = HEADER, required = false) String supplied) {
+        authenticate(supplied);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(invoices.recordedPaymentSource(id));
+    }
+
+    private void authenticate(String supplied) {
+        // Never fall back to a default key. Unavailable configuration is retryable.
         if (expected == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Consulta interna de pago no configurada");
@@ -43,7 +55,6 @@ public class InternalReceiptSourceController {
         if (!valid(supplied) || !MessageDigest.isEqual(expected, supplied.getBytes(StandardCharsets.US_ASCII))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Acceso interno denegado");
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(invoices.receiptSource(id));
     }
 
     private static boolean valid(String token) {

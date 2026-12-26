@@ -81,10 +81,23 @@ public class InvoiceService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ReceiptSource receiptSource(Long id) {
+        return paymentSource(id, true);
+    }
+
+    // A delayed or replayed broker message represents the first registered
+    // payment, even if an administrator later corrected the operational status.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReceiptSource recordedPaymentSource(Long id) {
+        return paymentSource(id, false);
+    }
+
+    private ReceiptSource paymentSource(Long id, boolean requireCurrentlyPaid) {
         var invoice = findById(id);
         var payment = paymentReceiptEvents.findById(id).orElseThrow(() -> new SourceRejected(
                 HttpStatus.CONFLICT, "La factura no tiene un pago registrado."));
-        if (!"Pagada".equals(invoice.getPaymentStatus()) || !matchesPayment(invoice, payment)
+        boolean validStatus = "Pagada".equals(invoice.getPaymentStatus())
+                || (!requireCurrentlyPaid && "Pendiente".equals(invoice.getPaymentStatus()));
+        if (!validStatus || !matchesPayment(invoice, payment)
                 || payment.getConfirmedAt() == null || payment.getCustomerId() == null || payment.getCustomerId() <= 0
                 || payment.getInvoiceNumber() == null || payment.getInvoiceNumber().isBlank()
                 || payment.getCustomerName() == null || payment.getCustomerName().isBlank()

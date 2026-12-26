@@ -49,6 +49,19 @@ class BillingIntegrationClientTest {
     }
 
     @Test
+    void eventVerificationUsesSeparateRecordedPaymentSourceAndDedicatedToken() {
+        server.expect(requestTo(BILLING_URL + "/internal/invoices/42/payment-event-source"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-BusinessFlow-Receipt-Token", TOKEN))
+                .andRespond(withSuccess("""
+                        {"invoiceId":42,"invoiceNumber":"FAC-00042","customerId":7,"customerName":"Cliente",
+                         "total":1250.5,"currency":"CLP","confirmedAt":"2026-12-17T12:00:00Z"}
+                        """, MediaType.APPLICATION_JSON));
+        assertEquals(42L, client.requirePaymentEventSource("42").invoiceId());
+        server.verify();
+    }
+
+    @Test
     void reportsMissingAndUnpaidInvoicesWithoutCreatingReceipt() {
         server.expect(requestTo(BILLING_URL + "/internal/invoices/42/receipt-source"))
                 .andRespond(withStatus(HttpStatus.NOT_FOUND));
