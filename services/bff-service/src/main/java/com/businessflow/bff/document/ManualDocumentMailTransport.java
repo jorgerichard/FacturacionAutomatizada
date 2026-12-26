@@ -2,6 +2,10 @@ package com.businessflow.bff.document;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.InternetAddress;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.Objects;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
@@ -13,6 +17,7 @@ public class ManualDocumentMailTransport {
     private final JavaMailSenderImpl smtp = new JavaMailSenderImpl();
     private final String sender;
     private final String testRecipient;
+    private final String senderDomain;
 
     public ManualDocumentMailTransport(
             @Value("${businessflow.document-mail.host:}") String host,
@@ -30,8 +35,15 @@ public class ManualDocumentMailTransport {
         if (!tls && (!local || !username.isBlank())) {
             throw new IllegalArgumentException("Solo se permite SMTP sin TLS en la prueba local sin credenciales");
         }
-        new InternetAddress(sender, true).validate();
+        var senderAddress = new InternetAddress(sender, true);
+        senderAddress.validate();
         this.sender = sender;
+        String mailbox = senderAddress.getAddress();
+        String domain = mailbox.substring(mailbox.lastIndexOf('@') + 1);
+        // Prefer the sender's domain, otherwise use a reserved non-routable
+        // identifier domain. Do not allow arbitrary header text.
+        this.senderDomain = domain.matches("[a-zA-Z0-9.-]{1,253}")
+                ? domain.toLowerCase(Locale.ROOT) : "businessflow.invalid";
         this.testRecipient = testRecipient.strip();
         if (!this.testRecipient.isEmpty()) {
             var address = new InternetAddress(this.testRecipient, true);
@@ -60,9 +72,19 @@ public class ManualDocumentMailTransport {
         return testRecipient.isEmpty() || testRecipient.equals(recipient);
     }
 
-    public void send(BusinessDocumentMail.DocumentType type, String recipient, String filename, byte[] pdf)
+    String messageId(UUID attempt) {
+        return "<businessflow-" + Objects.requireNonNull(attempt) + "@" + senderDomain + ">";
+    }
+
+    public void send(UUID attempt, BusinessDocumentMail.DocumentType type, String recipient, String filename, byte[] pdf)
             throws MessagingException {
         if (!allowsRecipient(recipient)) throw new MessagingException("Destinatario fuera del entorno de pruebas");
-        smtp.send(BusinessDocumentMail.compose(smtp.createMimeMessage(), type, sender, recipient, filename, pdf));
+        var message = BusinessDocumentMail.compose(smtp.createMimeMessage(), type, sender, recipient, filename, pdf);
+        // A stable RFC Message-ID and opaque correlation header, set before
+        // transport. The provider may rewrite/remove these; record them as sent,
+        // not as evidence of provider acceptance or delivery.
+        message.setHeader("Message-ID", messageId(attempt));
+        message.setHeader("X-BusinessFlow-Attempt-ID", attempt.toString());
+        smtp.send(message);
     }
 }

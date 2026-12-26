@@ -142,7 +142,7 @@ public class ManualDocumentMailController {
         }
         try (var smtpLease = history.openSendLease()) {
             try {
-                history.start(key, draft.ref().resource(), draft.ref().id(), draft.historyRevision());
+                history.start(key, draft.ref().resource(), draft.ref().id(), draft.historyRevision(), smtp.messageId(key));
             } catch (DocumentMailHistory.HistoryConflict ex) {
                 throw failure(HttpStatus.CONFLICT, ex.getMessage());
             } catch (SQLException ex) {
@@ -153,7 +153,7 @@ public class ManualDocumentMailController {
             try {
                 var type = draft.ref().invoice() ? BusinessDocumentMail.DocumentType.INVOICE
                         : BusinessDocumentMail.DocumentType.RECEIPT;
-                smtp.send(type, current.recipient(), current.filename(), attachment);
+                smtp.send(key, type, current.recipient(), current.filename(), attachment);
             } catch (MailException | MessagingException ex) {
                 try {
                     history.finish(key, DocumentMailHistory.State.SMTP_UNCONFIRMED);

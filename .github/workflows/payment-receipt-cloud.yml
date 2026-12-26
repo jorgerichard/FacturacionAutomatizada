@@ -295,6 +295,7 @@ jobs:
           print("Verified: one internal receipt after repeated payment updates", flush=True)
 
           pdfs = {}
+          correlations = {}
           for kind, route, identifier in [
               ("factura", "invoices", invoice_id), ("boleta", "receipts", receipt_id),
           ]:
@@ -310,6 +311,13 @@ jobs:
                            data={"previewId": preview["previewId"]})
               assert result["status"] == "SMTP_ACCEPTED"
               wait_for("Email captured", lambda: len(messages()) >= len(pdfs), seconds=30)
+              history = api(f"/document-emails/{kind}/{identifier}/history", token=token)
+              matching = [row for row in history if row["attemptId"] == preview["previewId"]]
+              assert len(matching) == 1 and matching[0]["state"] == "SMTP_ACCEPTED"
+              message_id = matching[0]["messageId"]
+              assert message_id.startswith("<businessflow-" + preview["previewId"] + "@")
+              assert "recipient" not in matching[0]
+              correlations[filename] = (preview["previewId"], message_id)
 
           captured = messages()
           assert len(captured) == 2, "Expected exactly one email per confirmed send"
@@ -321,6 +329,9 @@ jobs:
               parts = list(msg.iter_attachments())
               assert len(parts) == 1 and parts[0].get_content_type() == "application/pdf"
               filename = parts[0].get_filename()
+              attempt, message_id = correlations.pop(filename)
+              assert msg["X-BusinessFlow-Attempt-ID"] == attempt, "Captured correlation header differs from history"
+              assert msg["Message-ID"] == message_id, "Captured Message-ID differs from history"
               attached = parts[0].get_payload(decode=True)
               downloaded = pdfs.pop(filename)
               assert attached.startswith(b"%PDF-"), f"{filename}: invalid PDF attachment"
@@ -341,7 +352,8 @@ jobs:
                   assert fingerprint("download", downloaded) == fingerprint("mail", attached), (
                       f"{filename}: rendered pages or text differ from download")
               print(f"Verified {filename}: same text and rendered pages (identical bytes: {attached == downloaded})", flush=True)
-          assert not pdfs
+          assert not pdfs and not correlations
+          print("QA_MAIL_CORRELATION PASS both captured SMTP headers match durable ADMIN history", flush=True)
           assert len(matching_receipts()) == 1, "A duplicate receipt appeared later"
           print("Verified: both PDF downloads match both attachments in the test inbox", flush=True)
           PY

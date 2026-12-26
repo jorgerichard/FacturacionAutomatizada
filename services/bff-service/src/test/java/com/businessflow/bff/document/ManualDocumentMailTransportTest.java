@@ -13,7 +13,7 @@ class ManualDocumentMailTransportTest {
                 "", "", false, "mailbox@example.test");
         assertThat(transport.allowsRecipient("mailbox@example.test")).isTrue();
         assertThat(transport.allowsRecipient("other@example.test")).isFalse();
-        assertThatThrownBy(() -> transport.send(BusinessDocumentMail.DocumentType.INVOICE,
+        assertThatThrownBy(() -> transport.send(java.util.UUID.randomUUID(), BusinessDocumentMail.DocumentType.INVOICE,
                 "other@example.test", "factura-demo.pdf", new byte[0]))
                 .isInstanceOf(MessagingException.class).hasMessageContaining("fuera del entorno de pruebas");
     }

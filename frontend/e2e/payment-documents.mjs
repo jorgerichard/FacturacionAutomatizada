@@ -965,11 +965,14 @@ try {
   assert.equal(matched.length, 1);
   await exactReceiptRow.getByRole('button', { name: 'Ver historial de correo' }).click();
   await exactReceiptRow.getByText(/Aceptado por el servidor de correo/).waitFor();
+  await exactReceiptRow.getByText(/Message-ID: <businessflow-/).waitFor();
   await saveEvidence(page, 'boleta-historial.png');
   const entries = await api('/document-emails/factura/' + invoice.id + '/history', { token });
   assert.equal(entries.length, 1, 'Cancel must not leave a delivery attempt');
   assert.equal(entries[0].state, 'SMTP_ACCEPTED');
   assert.equal(typeof entries[0].startedAt, 'string');
+  assert.match(entries[0].attemptId, /^[0-9a-f-]{36}$/);
+  assert.ok(entries[0].messageId.startsWith('<businessflow-' + entries[0].attemptId + '@'));
   assert.equal(Object.hasOwn(entries[0], 'recipient'), false);
 
   // Standard operators keep read access but cannot send a document.

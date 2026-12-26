@@ -79,8 +79,10 @@ export default function DocumentMailButton({ fetchWithAuth, kind, id, canSend })
         {history.some((entry) => ['STARTED', 'SMTP_UNCONFIRMED'].includes(entry.state) && !entry.resolution) && <p role="alert">Hay un intento sin confirmación verificable. No se permite reenviar este documento hasta registrar una reconciliación con evidencia.</p>}
         {history.length === 0 ? <p>No hay intentos registrados.</p> :
           <ul>{history.map((entry, index) => (
-            <li key={`${entry.startedAt}-${index}`}>
+            <li key={entry.attemptId || `${entry.startedAt}-${index}`}>
               {new Date(entry.reconciledAt || entry.finishedAt || entry.startedAt).toLocaleString('es-CL')} · {labels[entry.resolution || entry.state] || 'Estado desconocido'}
+              {entry.attemptId && <div style={{ fontSize: '0.78rem', overflowWrap: 'anywhere' }}>ID de intento: {entry.attemptId}</div>}
+              {entry.messageId && <div style={{ fontSize: '0.78rem', overflowWrap: 'anywhere' }}>Message-ID: {entry.messageId}</div>}
             </li>
           ))}</ul>}
       </section>}

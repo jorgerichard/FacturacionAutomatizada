@@ -49,6 +49,11 @@ public class DocumentMailHistory {
                         finished_at BIGINT
                     )
                     """);
+            // Additive upgrade. Historical attempts must retain NULL rather
+            // than pretending that a correlation header existed previously.
+            statement.execute("""
+                    ALTER TABLE document_mail_attempts ADD COLUMN IF NOT EXISTS message_id VARCHAR(320)
+                    """);
             statement.execute("""
                     CREATE INDEX IF NOT EXISTS document_mail_attempts_by_document
                     ON document_mail_attempts (document_kind, document_id, started_at DESC)
@@ -100,6 +105,15 @@ public class DocumentMailHistory {
     }
 
     void start(UUID attempt, String kind, String document, long expectedRevision) throws SQLException {
+        // Compatibility for historical/test fixtures without a correlation ID.
+        start(attempt, kind, document, expectedRevision, null);
+    }
+
+    void start(UUID attempt, String kind, String document, long expectedRevision, String messageId) throws SQLException {
+        if (messageId != null && (!messageId.startsWith("<businessflow-" + attempt + "@")
+                || !messageId.matches("<businessflow-[0-9a-f-]{36}@[a-zA-Z0-9.-]{1,253}>"))) {
+            throw new IllegalArgumentException("Referencia SMTP inválida");
+        }
         try (var conn = connect()) {
             conn.setAutoCommit(false);
             try {
@@ -130,14 +144,15 @@ public class DocumentMailHistory {
                     throw new HistoryConflict("Cambió el historial de envío; revisa de nuevo");
                 }
                 try (var q = conn.prepareStatement("""
-                        INSERT INTO document_mail_attempts (attempt_id, document_kind, document_id, state, started_at)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO document_mail_attempts (attempt_id, document_kind, document_id, state, started_at, message_id)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """)) {
                     q.setString(1, attempt.toString());
                     q.setString(2, kind);
                     q.setString(3, document);
                     q.setString(4, State.STARTED.name());
                     q.setLong(5, Instant.now().toEpochMilli());
+                    q.setString(6, messageId);
                     q.executeUpdate();
                 }
                 conn.commit();
@@ -214,7 +229,7 @@ public class DocumentMailHistory {
     // while no connection to H2 is open. Never expose this operation over HTTP.
     List<Pending> offlinePending() throws SQLException {
         try (var conn = connect(); var q = conn.prepareStatement("""
-                SELECT a.attempt_id, a.document_kind, a.document_id, a.state, a.started_at, a.finished_at
+                SELECT a.attempt_id, a.document_kind, a.document_id, a.state, a.started_at, a.finished_at, a.message_id
                 FROM document_mail_attempts a LEFT JOIN document_mail_reconciliation r
                     ON a.attempt_id = r.attempt_id
                 WHERE a.state IN ('STARTED', 'SMTP_UNCONFIRMED') AND r.attempt_id IS NULL
@@ -227,7 +242,7 @@ public class DocumentMailHistory {
                         rows.getString("document_kind"), rows.getString("document_id"),
                         State.valueOf(rows.getString("state")),
                         Instant.ofEpochMilli(rows.getLong("started_at")),
-                        finished == null ? null : Instant.ofEpochMilli(finished)));
+                        finished == null ? null : Instant.ofEpochMilli(finished), rows.getString("message_id")));
             }
             return List.copyOf(result);
         }
@@ -316,11 +331,11 @@ public class DocumentMailHistory {
     }
 
     record Pending(UUID attemptId, String documentKind, String documentId,
-                   State state, Instant startedAt, Instant finishedAt) {}
+                   State state, Instant startedAt, Instant finishedAt, String messageId) {}
 
     List<Entry> recent(String kind, String document) throws SQLException {
         try (var conn = connect(); var q = conn.prepareStatement("""
-                SELECT a.state, a.started_at, a.finished_at, r.resolution, r.reconciled_at
+                SELECT a.attempt_id, a.message_id, a.state, a.started_at, a.finished_at, r.resolution, r.reconciled_at
                 FROM document_mail_attempts a LEFT JOIN document_mail_reconciliation r
                     ON a.attempt_id = r.attempt_id
                 WHERE a.document_kind = ? AND a.document_id = ?
@@ -332,7 +347,8 @@ public class DocumentMailHistory {
                 var result = new ArrayList<Entry>();
                 while (rows.next()) {
                     Long finished = rows.getObject("finished_at", Long.class);
-                    result.add(new Entry(State.valueOf(rows.getString("state")),
+                    result.add(new Entry(UUID.fromString(rows.getString("attempt_id")), rows.getString("message_id"),
+                            State.valueOf(rows.getString("state")),
                             Instant.ofEpochMilli(rows.getLong("started_at")),
                             finished == null ? null : Instant.ofEpochMilli(finished),
                             rows.getString("resolution"),
@@ -344,6 +360,6 @@ public class DocumentMailHistory {
         }
     }
 
-    public record Entry(State state, Instant startedAt, Instant finishedAt,
+    public record Entry(UUID attemptId, String messageId, State state, Instant startedAt, Instant finishedAt,
                         String resolution, Instant reconciledAt) {}
 }

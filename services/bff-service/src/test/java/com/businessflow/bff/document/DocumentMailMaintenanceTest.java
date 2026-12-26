@@ -222,6 +222,49 @@ class DocumentMailMaintenanceTest {
         assertThat(history.recent("receipts", "legacy").get(0).resolution()).isEqualTo("PROVIDER_ACCEPTED");
     }
 
+    @Test
+    void upgradesLegacyHistoryWithoutInventedHeadersAndPreservesNewMessageId() throws Exception {
+        Path db = temp.resolve("correlation");
+        String url = "jdbc:h2:file:" + db;
+        UUID legacy = UUID.randomUUID();
+        try (var conn = DriverManager.getConnection(url, "sa", "");
+             var statement = conn.createStatement()) {
+            statement.execute("""
+                    CREATE TABLE document_mail_attempts (
+                        attempt_id VARCHAR(36) PRIMARY KEY, document_kind VARCHAR(8) NOT NULL,
+                        document_id VARCHAR(36) NOT NULL, state VARCHAR(20) NOT NULL,
+                        started_at BIGINT NOT NULL, finished_at BIGINT)
+                    """);
+            try (var q = conn.prepareStatement(
+                    "INSERT INTO document_mail_attempts VALUES (?, 'invoices', '51', 'SMTP_ACCEPTED', 1, 2)")) {
+                q.setString(1, legacy.toString());
+                q.executeUpdate();
+            }
+        }
+        var history = new DocumentMailHistory(url);
+        var old = history.recent("invoices", "51").get(0);
+        assertThat(old.attemptId()).isEqualTo(legacy);
+        assertThat(old.messageId()).isNull();
+        UUID attempt = UUID.randomUUID();
+        String messageId = "<businessflow-" + attempt + "@example.test>";
+        assertThatThrownBy(() -> history.start(attempt, "receipts", "new", 0,
+                "<businessflow-" + UUID.randomUUID() + "@example.test>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(history.recent("receipts", "new")).isEmpty();
+        history.start(attempt, "receipts", "new", 0, messageId);
+        history.finish(attempt, DocumentMailHistory.State.SMTP_UNCONFIRMED);
+        var reopened = new DocumentMailHistory(url);
+        assertThat(reopened.offlinePending()).extracting(DocumentMailHistory.Pending::messageId)
+                .containsExactly(messageId);
+        assertThat(run("--writers-stopped", "list", db.toString()).output()).contains(messageId);
+        assertThat(run("--writers-stopped", "resolve", db.toString(), attempt.toString(),
+                "PROVIDER_ACCEPTED", "operator", "REF-ID").code()).isZero();
+        var entry = reopened.recent("receipts", "new").get(0);
+        assertThat(entry.attemptId()).isEqualTo(attempt);
+        assertThat(entry.messageId()).isEqualTo(messageId);
+        assertThat(entry.resolution()).isEqualTo("PROVIDER_ACCEPTED");
+    }
+
     private static Result run(String... args) {
         var output = new ByteArrayOutputStream();
         try (var stream = new PrintStream(output)) {

@@ -100,7 +100,16 @@ class ManualDocumentMailHttpTest {
             assertThat(msg.getAllRecipients()).extracting(Object::toString).containsExactly(MAILBOX);
             var attachment = ((Multipart) msg.getContent()).getBodyPart(1);
             assertThat(attachment.isMimeType("application/pdf")).isTrue();
-            String title = "factura-FAC-00042.pdf".equals(attachment.getFileName())
+            boolean invoiceAttachment = "factura-FAC-00042.pdf".equals(attachment.getFileName());
+            UUID expectedAttempt = UUID.fromString((String) (invoiceAttachment ? invoice : receipt).getBody().get("previewId"));
+            String expectedMessageId = "<businessflow-" + expectedAttempt + "@example.test>";
+            assertThat(msg.getHeader("X-BusinessFlow-Attempt-ID")).containsExactly(expectedAttempt.toString());
+            assertThat(msg.getMessageID()).isEqualTo(expectedMessageId);
+            var entry = history.recent(invoiceAttachment ? "invoices" : "receipts",
+                    invoiceAttachment ? "42" : "receipt-43").stream()
+                    .filter(e -> expectedAttempt.equals(e.attemptId())).findFirst().orElseThrow();
+            assertThat(entry.messageId()).isEqualTo(expectedMessageId);
+            String title = invoiceAttachment
                     ? "Factura interna" : "Comprobante interno de boleta";
             try (var stream = attachment.getInputStream(); var doc = Loader.loadPDF(stream.readAllBytes())) {
                 assertThat(new PDFTextStripper().getText(doc)).contains(title, "No válido como DTE del SII");
