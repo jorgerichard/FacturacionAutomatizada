@@ -115,6 +115,7 @@ class InventoryMovementIntegrationTest {
 
     private ResultActions move(String sku, String type, String jsonQuantity, String role) throws Exception {
         String jwt = Jwts.builder().setSubject("inventory-ci@example.test").claim("roles", List.of(role))
+                .setIssuedAt(new Date(System.currentTimeMillis()))
                 .setExpiration(new Date(System.currentTimeMillis() + 60_000))
                 .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
                 .compact();
