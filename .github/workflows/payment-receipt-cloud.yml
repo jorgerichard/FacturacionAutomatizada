@@ -34,6 +34,7 @@ jobs:
       RABBITMQ_PASSWORD: ci-only-amqp-password
       RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
       JWT_SECRET: ci-only-fixture-key-not-for-production-2026
+      RECEIPT_BILLING_INTERNAL_TOKEN: ci-only-receipt-billing-credential-fixture-2026
       ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
       GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
       BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin@example.test
@@ -293,6 +294,23 @@ jobs:
           assert len(receipts) == 1, "Payment generated duplicate receipts"
           receipt_id = receipts[0]["id"]
           print("Verified: one internal receipt after repeated payment updates", flush=True)
+
+          # The paid invoice source is private and requires a distinct service credential.
+          internal_path = f"/internal/invoices/{invoice_id}/receipt-source"
+          legacy_url = "http://127.0.0.1:8080/api/invoices/" + str(invoice_id) + "/receipt-source"
+          try:
+              urllib.request.urlopen(urllib.request.Request(legacy_url, headers={"Authorization": "Bearer " + token}), timeout=10)
+              raise AssertionError("Former public receipt-source route is still reachable")
+          except urllib.error.HTTPError as err:
+              assert err.code == 404, err.code
+          def source_code(shell):
+              return subprocess.check_output(
+                  ["docker", "compose", "exec", "-T", "billing-service", "sh", "-c", shell,
+                   "sh", "http://127.0.0.1:8084" + internal_path], text=True).strip()
+          assert source_code('curl -s -o /dev/null -w "%{http_code}" "$1"') == "401"
+          assert source_code('curl -s -o /dev/null -w "%{http_code}" -H "X-BusinessFlow-Receipt-Token: wrong-fixture-token" "$1"') == "403"
+          assert source_code('curl -s -o /dev/null -w "%{http_code}" -H "X-BusinessFlow-Receipt-Token: $RECEIPT_BILLING_INTERNAL_TOKEN" "$1"') == "200"
+          print("QA_RECEIPT_INTERNAL_SOURCE PASS public route absent, missing/wrong credential refused, authorized internal source verified", flush=True)
 
           pdfs = {}
           correlations = {}

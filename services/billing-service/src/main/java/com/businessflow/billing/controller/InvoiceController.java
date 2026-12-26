@@ -54,11 +54,6 @@ public class InvoiceController {
         return invoiceService.getInvoice(id);
     }
 
-    @GetMapping("/{id}/receipt-source")
-    public InvoiceService.ReceiptSource receiptSource(@PathVariable Long id) {
-        return invoiceService.receiptSource(id);
-    }
-
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public InvoiceResponse createInvoice(@RequestBody InvoiceCreateRequest request) {

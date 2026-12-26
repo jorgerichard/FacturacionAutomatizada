@@ -33,6 +33,7 @@ jobs:
       RABBITMQ_PASSWORD: ci-only-amqp-password
       RABBITMQ_MONITOR_PASSWORD: ci-only-monitor-password
       JWT_SECRET: ci-only-fixture-key-not-for-production-2026
+      RECEIPT_BILLING_INTERNAL_TOKEN: ci-only-receipt-billing-credential-fixture-2026
       ADMIN_SERVER_PASSWORD: ci-only-admin-server-password
       GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
       BUSINESSFLOW_SEED_ADMIN_USERNAME: ci-admin@example.test

@@ -4,6 +4,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -14,6 +18,8 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.net.SocketTimeoutException;
+import java.net.HttpURLConnection;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
@@ -25,19 +31,30 @@ public class BillingIntegrationClient {
 
     private final RestTemplate restTemplate;
     private final String billingServiceUrl;
+    private final String internalToken;
 
     @Autowired
     public BillingIntegrationClient(RestTemplateBuilder builder,
-                                    @Value("${receipt.billing-service-url:http://billing-service:8084}") String billingServiceUrl) {
+                                    @Value("${receipt.billing-service-url:http://billing-service:8084}") String billingServiceUrl,
+                                    @Value("${receipt.billing-source-token:}") String internalToken) {
         this(builder
+                .requestFactory(() -> new SimpleClientHttpRequestFactory() {
+                    @Override
+                    protected void prepareConnection(HttpURLConnection connection, String method) throws IOException {
+                        super.prepareConnection(connection, method);
+                        // Do not forward the dedicated token across a redirect.
+                        connection.setInstanceFollowRedirects(false);
+                    }
+                })
                 .setConnectTimeout(Duration.ofSeconds(2))
                 .setReadTimeout(Duration.ofSeconds(3))
-                .build(), billingServiceUrl);
+                .build(), billingServiceUrl, internalToken);
     }
 
-    BillingIntegrationClient(RestTemplate restTemplate, String billingServiceUrl) {
+    BillingIntegrationClient(RestTemplate restTemplate, String billingServiceUrl, String internalToken) {
         this.restTemplate = restTemplate;
-        this.billingServiceUrl = billingServiceUrl;
+        this.billingServiceUrl = billingServiceUrl.replaceAll("/+$", "");
+        this.internalToken = internalToken;
     }
 
     public ReceiptSource requireReceiptSource(String invoiceId) {
@@ -53,11 +70,20 @@ public class BillingIntegrationClient {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El ID de la factura debe ser numérico");
         }
 
+        if (internalToken == null || !internalToken.matches("[A-Za-z0-9_-]{32,128}")) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Consulta interna de pago no configurada");
+        }
+
         try {
-            ResponseEntity<ReceiptSource> response = restTemplate.getForEntity(
-                    billingServiceUrl + "/api/invoices/" + numericInvoiceId + "/receipt-source",
-                    ReceiptSource.class
+            var headers = new HttpHeaders();
+            headers.set("X-BusinessFlow-Receipt-Token", internalToken);
+            ResponseEntity<ReceiptSource> response = restTemplate.exchange(
+                    billingServiceUrl + "/internal/invoices/" + numericInvoiceId + "/receipt-source",
+                    HttpMethod.GET, new HttpEntity<Void>(headers), ReceiptSource.class
             );
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Respuesta de pago no exitosa.");
+            }
             var source = response.getBody();
             if (source == null || source.invoiceId() == null || source.invoiceId() != numericInvoiceId
                     || source.customerId() == null || source.customerId() <= 0

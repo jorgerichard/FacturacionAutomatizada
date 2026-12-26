@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 
@@ -22,8 +23,10 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "billing.receipt-source-token=synthetic-receipt-billing-credential-2026")
 class PaymentReceiptHttpTest {
+    private static final String TOKEN = "synthetic-receipt-billing-credential-2026";
     @Autowired private TestRestTemplate http;
     @Autowired private InvoiceSequenceRepository sequences;
     @Autowired private PaymentReceiptEventRepository events;
@@ -42,6 +45,19 @@ class PaymentReceiptHttpTest {
         var id = ((Number) created.getBody().get("id")).longValue();
         assertThat(created.getBody().get("paymentStatus")).isEqualTo("Pendiente");
         assertThat(events.findById(id)).isEmpty();
+        String internal = "/internal/invoices/" + id + "/receipt-source";
+        // Former route must not be available via the public invoices mapping.
+        assertThat(http.getForEntity("/api/invoices/" + id + "/receipt-source", Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(http.getForEntity(internal, Map.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        var wrong = new HttpHeaders();
+        wrong.set("X-BusinessFlow-Receipt-Token", "wrong-synthetic-receipt-credential-2026");
+        assertThat(http.exchange(internal, HttpMethod.GET, new HttpEntity<>(wrong), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var correct = new HttpHeaders();
+        correct.set("X-BusinessFlow-Receipt-Token", TOKEN);
+        assertThat(http.exchange(internal, HttpMethod.GET, new HttpEntity<>(correct), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
 
         var paymentPath = "/api/invoices/" + id + "/payment-status";
         for (String invalid : new String[]{"", "Aprobada"}) {
@@ -60,5 +76,10 @@ class PaymentReceiptHttpTest {
         assertThat(events.count()).isEqualTo(1);
         assertThat(events.findById(id)).hasValueSatisfying(event -> assertThat(event.getCustomerId()).isEqualTo(7L));
         assertThat(http.getForObject("/api/invoices/" + id, Map.class).get("paymentStatus")).isEqualTo("Pagada");
+        var source = http.exchange(internal, HttpMethod.GET, new HttpEntity<>(correct), Map.class);
+        assertThat(source.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(source.getBody()).containsEntry("customerId", 7);
+        assertThat(source.getHeaders().getCacheControl()).isEqualTo("no-store");
+        assertThat(http.getForEntity(internal, Map.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 }
