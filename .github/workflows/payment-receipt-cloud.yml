@@ -313,6 +313,26 @@ jobs:
           assert source_code('curl -s -o /dev/null -w "%{http_code}" -H "X-BusinessFlow-Receipt-Token: $RECEIPT_BILLING_INTERNAL_TOKEN" "$1"') == "200"
           print("QA_RECEIPT_INTERNAL_SOURCE PASS public route absent, missing/wrong credential refused, authorized internal source verified", flush=True)
 
+          # Scrape a zero baseline before injecting anomalous events. Prometheus
+          # is started without unrelated exporters on this disposable runner.
+          subprocess.run(["docker", "compose", "up", "-d", "--no-deps", "prometheus"], check=True)
+          def prometheus_query(expression):
+              from urllib.parse import urlencode
+              query = urlencode({"query": expression})
+              with urllib.request.urlopen("http://127.0.0.1:9091/api/v1/query?" + query, timeout=10) as response:
+                  result = json.load(response)
+              assert result["status"] == "success"
+              return result["data"]["result"]
+          def quarantine_metric(reason, outcome):
+              series = prometheus_query(
+                  'businessflow_receipt_payment_quarantine_total{instance="receipt-service:8087",'
+                  f'reason="{reason}",outcome="{outcome}"' + '}')
+              return float(series[0]["value"][1]) if len(series) == 1 else None
+          wait_for("Prometheus receipt baseline", lambda:
+                   quarantine_metric("PAYMENT_MISMATCH", "confirmed") == 0
+                   and quarantine_metric("NO_VERIFIABLE_PAYMENT", "confirmed") == 0,
+                   seconds=90)
+
           # Send two adversarial *synthetic* payment envelopes only to the isolated local broker.
           # Never create an invoice outside this disposable Compose project.
           def broker(path, payload):
@@ -345,6 +365,16 @@ jobs:
           assert len(matching_receipts()) == 1 and matching_receipts()[0]["amount"] == 12500
           assert not any(str(row["invoiceId"]) == "999999999" for row in api("/receipts", token=token))
           print("QA_PAYMENT_EVENT_SOURCE PASS forged payment mismatch and missing ledger quarantined; no fabricated or duplicate receipt", flush=True)
+          wait_for("Prometheus sees both confirmed quarantine reasons", lambda:
+                   (quarantine_metric("PAYMENT_MISMATCH", "confirmed") or 0) >= 1
+                   and (quarantine_metric("NO_VERIFIABLE_PAYMENT", "confirmed") or 0) >= 1,
+                   seconds=90)
+          assert quarantine_metric("PAYMENT_MISMATCH", "failed") == 0
+          assert quarantine_metric("NO_VERIFIABLE_PAYMENT", "failed") == 0
+          wait_for("Prometheus quarantine warning firing", lambda:
+                   len(prometheus_query('ALERTS{alertname="ReceiptPaymentQuarantined",alertstate="firing"}')) >= 2,
+                   seconds=90)
+          print("QA_RECEIPT_QUARANTINE_MONITOR PASS zero baseline, confirmed reasons and warning firing via Prometheus", flush=True)
 
           pdfs = {}
           correlations = {}

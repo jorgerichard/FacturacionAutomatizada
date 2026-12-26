@@ -2,6 +2,7 @@ package com.businessflow.receipt.integration;
 
 import com.businessflow.receipt.config.RabbitInvoiceConfig;
 import org.junit.jupiter.api.Test;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -22,13 +23,16 @@ import static org.mockito.Mockito.mock;
 
 class PaymentEventQuarantineTest {
     private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
-    private final PaymentEventQuarantine service = new PaymentEventQuarantine(rabbit);
+    private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
+    private final PaymentEventQuarantine service = new PaymentEventQuarantine(rabbit, metrics);
     private final Map<String, Object> event = Map.of("invoiceId", 42, "total", new java.math.BigDecimal("12.3456"));
 
     @Test
     void onlyReturnsAfterConfirmedPersistentRoutedEvent() {
         respond(true, false);
         service.store(event, "PAYMENT_MISMATCH");
+        assertThat(count("confirmed", "PAYMENT_MISMATCH")).isEqualTo(1);
+        assertThat(count("failed", "PAYMENT_MISMATCH")).isZero();
     }
 
     @Test
@@ -37,13 +41,34 @@ class PaymentEventQuarantineTest {
         assertThatThrownBy(() -> service.store(event, "PAYMENT_MISMATCH")).isInstanceOf(AmqpException.class);
         respond(true, true);
         assertThatThrownBy(() -> service.store(event, "PAYMENT_MISMATCH")).isInstanceOf(AmqpException.class);
+        assertThat(count("confirmed", "PAYMENT_MISMATCH")).isZero();
+        assertThat(count("failed", "PAYMENT_MISMATCH")).isEqualTo(2);
+    }
+
+    @Test
+    void unexpectedReasonUsesBoundedOtherLabel() {
+        respond(true, false, "unexpected");
+        service.store(event, "unexpected");
+        assertThat(count("confirmed", "OTHER")).isEqualTo(1);
+        assertThat(metrics.getMeters()).hasSize(10);
+        assertThat(metrics.find("businessflow.receipt.payment.quarantine")
+                .tag("reason", "unexpected").counter()).isNull();
+    }
+
+    private double count(String outcome, String reason) {
+        return metrics.get("businessflow.receipt.payment.quarantine")
+                .tags("reason", reason, "outcome", outcome).counter().count();
     }
 
     private void respond(boolean ack, boolean returned) {
+        respond(ack, returned, "PAYMENT_MISMATCH");
+    }
+
+    private void respond(boolean ack, boolean returned, String reason) {
         doAnswer(invocation -> {
             Map<?, ?> payload = invocation.getArgument(2);
             assertThat(payload.get("event")).isEqualTo(event);
-            assertThat(payload.get("reason")).isEqualTo("PAYMENT_MISMATCH");
+            assertThat(payload.get("reason")).isEqualTo(reason);
             MessagePostProcessor processor = invocation.getArgument(3);
             var message = processor.postProcessMessage(new Message(new byte[0], new MessageProperties()));
             assertThat(message.getMessageProperties().getDeliveryMode()).isEqualTo(MessageDeliveryMode.PERSISTENT);

@@ -1,0 +1,25 @@
+groups:
+  - name: receipt-payment-quarantine
+    rules:
+      - alert: ReceiptPaymentQuarantined
+        expr: sum by (reason) (increase(businessflow_receipt_payment_quarantine_total{outcome="confirmed"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Se confirmó una publicación de pago en cuarentena"
+          description: "Revisar el broker y el registro histórico de Billing. No republicar automáticamente."
+      - alert: ReceiptQuarantinePublicationFailed
+        expr: sum by (reason) (increase(businessflow_receipt_payment_quarantine_total{outcome="failed"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "No se confirmó una publicación de cuarentena"
+          description: "Comprobar conectividad y enrutamiento; la entrega original debe seguir reintentable."
+      - alert: ReceiptMetricsUnavailable
+        expr: up{job="spring-boot-apps",instance="receipt-service:8087"} == 0 or absent(up{job="spring-boot-apps",instance="receipt-service:8087"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Receipt Service no está siendo observado"
+          description: "No interpretar ausencia de métricas como cero eventos."

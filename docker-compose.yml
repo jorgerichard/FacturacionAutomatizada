@@ -74,6 +74,7 @@ services:
       - "127.0.0.1:9091:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/receipt-alerts.yml:/etc/prometheus/receipt-alerts.yml:ro
     depends_on:
       - eureka-server
       - node-exporter
