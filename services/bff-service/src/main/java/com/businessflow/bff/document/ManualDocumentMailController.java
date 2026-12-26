@@ -161,7 +161,8 @@ public class ManualDocumentMailController {
                     log.warn("No se pudo cerrar el registro de correo {}", key);
                 }
                 log.warn("SMTP no confirmó el envío manual {} ({}/{})", key, draft.ref().resource(), draft.ref().id());
-                throw failure(HttpStatus.BAD_GATEWAY, "SMTP no confirmó el envío");
+                throw failure(HttpStatus.BAD_GATEWAY,
+                        "SMTP no confirmó el envío. No se permite reenviar hasta una reconciliación");
             }
 
             try {

@@ -39,7 +39,9 @@ class DocumentMailHistoryTest {
         assertThatThrownBy(() -> reopened.start(UUID.randomUUID(), "invoices", "1", 2))
                 .isInstanceOf(DocumentMailHistory.HistoryConflict.class);
         assertThat(reopened.recent("invoices", "1")).hasSize(2);
-        assertThat(reopened.snapshot("receipts", "1").pending()).isFalse();
+        assertThat(reopened.snapshot("receipts", "1").pending()).isTrue();
+        assertThatThrownBy(() -> reopened.start(UUID.randomUUID(), "receipts", "1", 1))
+                .isInstanceOf(DocumentMailHistory.HistoryConflict.class);
         // A different document remains available after the interrupted send.
         UUID other = UUID.randomUUID();
         reopened.start(other, "invoices", "2", 0);

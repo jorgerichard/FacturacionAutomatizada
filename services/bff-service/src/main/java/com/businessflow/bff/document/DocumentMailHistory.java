@@ -85,7 +85,7 @@ public class DocumentMailHistory {
     private Snapshot snapshot(Connection conn, String kind, String document) throws SQLException {
         try (var q = conn.prepareStatement("""
                 SELECT COUNT(*) + COUNT(r.attempt_id) AS revision,
-                    COALESCE(SUM(CASE WHEN a.state = 'STARTED' AND r.attempt_id IS NULL THEN 1 ELSE 0 END), 0) AS pending
+                    COALESCE(SUM(CASE WHEN a.state IN ('STARTED', 'SMTP_UNCONFIRMED') AND r.attempt_id IS NULL THEN 1 ELSE 0 END), 0) AS pending
                 FROM document_mail_attempts a LEFT JOIN document_mail_reconciliation r
                     ON a.attempt_id = r.attempt_id
                 WHERE a.document_kind = ? AND a.document_id = ?
@@ -123,7 +123,7 @@ public class DocumentMailHistory {
                 }
                 Snapshot actual = snapshot(conn, kind, document);
                 if (actual.pending()) {
-                    // Includes unfinished attempts from versions before the guard.
+                    // Includes ambiguous attempts from versions before durable blocking.
                     throw new HistoryConflict("Existe un envío pendiente de verificación");
                 }
                 if (actual.revision() != expectedRevision) {
@@ -149,7 +149,9 @@ public class DocumentMailHistory {
     }
 
     void finish(UUID attempt, State state) throws SQLException {
-        if (state == State.STARTED) throw new IllegalArgumentException("Se requiere un estado final");
+        if (state != State.SMTP_ACCEPTED && state != State.SMTP_UNCONFIRMED) {
+            throw new IllegalArgumentException("Se requiere un resultado de SMTP");
+        }
         try (var conn = connect()) {
             conn.setAutoCommit(false);
             try {
@@ -164,11 +166,24 @@ public class DocumentMailHistory {
                     q.setString(3, attempt.toString());
                     if (q.executeUpdate() != 1) throw new SQLException("El intento no está pendiente");
                 }
-                try (var guard = conn.prepareStatement("""
-                        DELETE FROM document_mail_pending WHERE attempt_id = ?
-                        """)) {
-                    guard.setString(1, attempt.toString());
-                    if (guard.executeUpdate() != 1) throw new SQLException("Falta el bloqueo del intento");
+                if (state == State.SMTP_ACCEPTED) {
+                    try (var guard = conn.prepareStatement("""
+                            DELETE FROM document_mail_pending WHERE attempt_id = ?
+                            """)) {
+                        guard.setString(1, attempt.toString());
+                        if (guard.executeUpdate() != 1) throw new SQLException("Falta el bloqueo del intento");
+                    }
+                } else {
+                    // SMTP may have accepted DATA even if the final response was
+                    // lost. Keep the guard until an explicit offline decision.
+                    try (var guard = conn.prepareStatement("""
+                            SELECT attempt_id FROM document_mail_pending WHERE attempt_id = ? FOR UPDATE
+                            """)) {
+                        guard.setString(1, attempt.toString());
+                        try (var rows = guard.executeQuery()) {
+                            if (!rows.next()) throw new SQLException("Falta el bloqueo del intento");
+                        }
+                    }
                 }
                 conn.commit();
             } catch (SQLException ex) {
@@ -199,17 +214,20 @@ public class DocumentMailHistory {
     // while no connection to H2 is open. Never expose this operation over HTTP.
     List<Pending> offlinePending() throws SQLException {
         try (var conn = connect(); var q = conn.prepareStatement("""
-                SELECT a.attempt_id, a.document_kind, a.document_id, a.started_at
+                SELECT a.attempt_id, a.document_kind, a.document_id, a.state, a.started_at, a.finished_at
                 FROM document_mail_attempts a LEFT JOIN document_mail_reconciliation r
                     ON a.attempt_id = r.attempt_id
-                WHERE a.state = 'STARTED' AND r.attempt_id IS NULL
+                WHERE a.state IN ('STARTED', 'SMTP_UNCONFIRMED') AND r.attempt_id IS NULL
                 ORDER BY a.started_at, a.attempt_id
                 """); var rows = q.executeQuery()) {
             var result = new ArrayList<Pending>();
             while (rows.next()) {
+                Long finished = rows.getObject("finished_at", Long.class);
                 result.add(new Pending(UUID.fromString(rows.getString("attempt_id")),
                         rows.getString("document_kind"), rows.getString("document_id"),
-                        Instant.ofEpochMilli(rows.getLong("started_at"))));
+                        State.valueOf(rows.getString("state")),
+                        Instant.ofEpochMilli(rows.getLong("started_at")),
+                        finished == null ? null : Instant.ofEpochMilli(finished)));
             }
             return List.copyOf(result);
         }
@@ -236,7 +254,8 @@ public class DocumentMailHistory {
                         """)) {
                     q.setString(1, attempt.toString());
                     try (var rows = q.executeQuery()) {
-                        if (!rows.next() || !State.STARTED.name().equals(rows.getString("state"))) {
+                        if (!rows.next() || !(State.STARTED.name().equals(rows.getString("state"))
+                                || State.SMTP_UNCONFIRMED.name().equals(rows.getString("state")))) {
                             throw new HistoryConflict("El intento no está pendiente");
                         }
                         kind = rows.getString("document_kind");
@@ -296,7 +315,8 @@ public class DocumentMailHistory {
                 && value.chars().noneMatch(Character::isISOControl);
     }
 
-    record Pending(UUID attemptId, String documentKind, String documentId, Instant startedAt) {}
+    record Pending(UUID attemptId, String documentKind, String documentId,
+                   State state, Instant startedAt, Instant finishedAt) {}
 
     List<Entry> recent(String kind, String document) throws SQLException {
         try (var conn = connect(); var q = conn.prepareStatement("""

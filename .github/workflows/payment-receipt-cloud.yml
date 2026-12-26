@@ -517,7 +517,10 @@ jobs:
           status, _ = request("/document-emails/send", body, token)
           assert status == 409, f"Expected exhausted confirmation, got HTTP {status}"
           assert states() == after, "Reusing a confirmation created another history record"
-          print("Verified: SMTP outage records one unconfirmed attempt; duplicate confirmation is rejected.")
+          status, _ = request(f"/document-emails/factura/{invoice_id}/preview", {}, token)
+          assert status == 409, f"Expected fresh preview blocked after ambiguous SMTP failure, got HTTP {status}"
+          assert states() == after, "A fresh preview changed the unresolved history"
+          print("QA_SMTP_UNCONFIRMED PASS outage records one ambiguous attempt and blocks both stale and fresh confirmations")
           PY
 
       - name: Show container diagnostics on failure

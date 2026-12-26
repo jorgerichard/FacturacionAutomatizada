@@ -161,6 +161,23 @@ class ManualDocumentMailHttpTest {
     }
 
     @Test
+    void smtpUnconfirmedPreventsFreshAndStaleHttpConfirmation() throws Exception {
+        smtp.purgeEmailFromAllMailboxes();
+        var preview = post("/factura/49/preview", null, "admin");
+        assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        UUID attempt = UUID.randomUUID();
+        history.start(attempt, "invoices", "49", history.snapshot("invoices", "49").revision());
+        history.finish(attempt, DocumentMailHistory.State.SMTP_UNCONFIRMED);
+        assertThat(post("/factura/49/preview", null, "second-admin-token").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(post("/send", Map.of("previewId", preview.getBody().get("previewId")), "admin").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(smtp.getReceivedMessages()).isEmpty();
+        assertThat(history.recent("invoices", "49")).extracting(DocumentMailHistory.Entry::state)
+                .containsExactly(DocumentMailHistory.State.SMTP_UNCONFIRMED);
+    }
+
+    @Test
     void blocksNoSessionUsersAndInconsistentOrUnpaidReceipts() {
         assertThat(post("/factura/42/preview", null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(post("/factura/42/preview", null, "user").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -270,6 +287,9 @@ class ManualDocumentMailHttpTest {
                         """;
                 case "/api/invoices/48" -> """
                         {"id":48,"number":"FAC-00048","customerId":7,"total":24000,"paymentStatus":"Pagada"}
+                        """;
+                case "/api/invoices/49" -> """
+                        {"id":49,"number":"FAC-00049","customerId":7,"total":24000,"paymentStatus":"Pagada"}
                         """;
                 case "/api/invoices/44" -> """
                         {"id":44,"number":"FAC-00044","customerId":7,"total":24000,"paymentStatus":"Pendiente"}

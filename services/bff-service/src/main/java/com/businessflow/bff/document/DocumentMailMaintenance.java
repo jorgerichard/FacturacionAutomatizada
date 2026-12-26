@@ -36,7 +36,8 @@ public final class DocumentMailMaintenance {
             var history = new DocumentMailHistory("jdbc:h2:file:" + db + ";IFEXISTS=TRUE");
             if ("list".equals(action)) {
                 for (var p : history.offlinePending()) {
-                    out.printf("%s %s %s %s%n", p.attemptId(), p.documentKind(), p.documentId(), p.startedAt());
+                    out.printf("%s %s %s %s %s %s%n", p.attemptId(), p.documentKind(), p.documentId(),
+                            p.state(), p.startedAt(), p.finishedAt() == null ? "-" : p.finishedAt());
                 }
             } else {
                 history.offlineReconcile(UUID.fromString(args[3]),

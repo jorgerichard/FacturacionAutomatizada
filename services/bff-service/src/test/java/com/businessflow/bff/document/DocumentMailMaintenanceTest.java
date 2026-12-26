@@ -151,6 +151,77 @@ class DocumentMailMaintenanceTest {
                 "PROVIDER_NOT_ACCEPTED", "operator", "REF").code()).isZero();
     }
 
+    @Test
+    void smtpUnconfirmedKeepsGuardAndRequiresEvidenceBeforeNewPreview() throws Exception {
+        Path db = temp.resolve("unconfirmed");
+        String url = "jdbc:h2:file:" + db;
+        UUID attempt = UUID.randomUUID();
+        var history = new DocumentMailHistory(url);
+        history.start(attempt, "invoices", "20", 0);
+        history.finish(attempt, DocumentMailHistory.State.SMTP_UNCONFIRMED);
+        var reopened = new DocumentMailHistory(url);
+        var original = reopened.recent("invoices", "20").get(0);
+        assertThat(original.state()).isEqualTo(DocumentMailHistory.State.SMTP_UNCONFIRMED);
+        assertThat(original.finishedAt()).isNotNull();
+        assertThat(original.resolution()).isNull();
+        assertThat(reopened.snapshot("invoices", "20").pending()).isTrue();
+        assertThat(run("--writers-stopped", "list", db.toString()).output())
+                .contains(attempt.toString(), "SMTP_UNCONFIRMED");
+        try (var conn = DriverManager.getConnection(url, "sa", "");
+             var q = conn.prepareStatement("SELECT attempt_id FROM document_mail_pending");
+             var rows = q.executeQuery()) {
+            assertThat(rows.next()).isTrue();
+            assertThat(rows.getString("attempt_id")).isEqualTo(attempt.toString());
+            assertThat(rows.next()).isFalse();
+        }
+        assertThatThrownBy(() -> reopened.start(UUID.randomUUID(), "invoices", "20", 1))
+                .isInstanceOf(DocumentMailHistory.HistoryConflict.class);
+        UUID other = UUID.randomUUID();
+        reopened.start(other, "invoices", "21", 0);
+        reopened.finish(other, DocumentMailHistory.State.SMTP_ACCEPTED);
+        assertThat(run("--writers-stopped", "resolve", db.toString(), attempt.toString(),
+                "PROVIDER_NOT_ACCEPTED", "operator", "REF-SMTP").code()).isZero();
+        var resolved = reopened.recent("invoices", "20").get(0);
+        assertThat(resolved.state()).isEqualTo(original.state());
+        assertThat(resolved.finishedAt()).isEqualTo(original.finishedAt());
+        assertThat(resolved.resolution()).isEqualTo("PROVIDER_NOT_ACCEPTED");
+        assertThat(reopened.snapshot("invoices", "20").pending()).isFalse();
+        assertThat(reopened.snapshot("invoices", "20").revision()).isEqualTo(2);
+        assertThatThrownBy(() -> reopened.start(UUID.randomUUID(), "invoices", "20", 1))
+                .isInstanceOf(DocumentMailHistory.HistoryConflict.class);
+        UUID fresh = UUID.randomUUID();
+        reopened.start(fresh, "invoices", "20", 2);
+        reopened.finish(fresh, DocumentMailHistory.State.SMTP_ACCEPTED);
+        assertThat(reopened.recent("invoices", "20")).hasSize(2);
+    }
+
+    @Test
+    void historicalSmtpUnconfirmedWithoutGuardIsNotSilentlyRetried() throws Exception {
+        Path db = temp.resolve("legacy-unconfirmed");
+        String url = "jdbc:h2:file:" + db;
+        var history = new DocumentMailHistory(url);
+        assertThat(history.snapshot("receipts", "legacy").revision()).isZero();
+        UUID attempt = UUID.randomUUID();
+        try (var conn = DriverManager.getConnection(url, "sa", "");
+             var q = conn.prepareStatement("""
+                     INSERT INTO document_mail_attempts
+                     (attempt_id, document_kind, document_id, state, started_at, finished_at)
+                     VALUES (?, 'receipts', 'legacy', 'SMTP_UNCONFIRMED', 1, 2)
+                     """)) {
+            q.setString(1, attempt.toString());
+            q.executeUpdate();
+        }
+        assertThat(history.snapshot("receipts", "legacy").pending()).isTrue();
+        assertThatThrownBy(() -> history.start(UUID.randomUUID(), "receipts", "legacy", 1))
+                .isInstanceOf(DocumentMailHistory.HistoryConflict.class);
+        assertThat(history.offlinePending()).extracting(DocumentMailHistory.Pending::state)
+                .containsExactly(DocumentMailHistory.State.SMTP_UNCONFIRMED);
+        assertThat(run("--writers-stopped", "resolve", db.toString(), attempt.toString(),
+                "PROVIDER_ACCEPTED", "operator", "REF-LEGACY").code()).isZero();
+        assertThat(history.snapshot("receipts", "legacy").pending()).isFalse();
+        assertThat(history.recent("receipts", "legacy").get(0).resolution()).isEqualTo("PROVIDER_ACCEPTED");
+    }
+
     private static Result run(String... args) {
         var output = new ByteArrayOutputStream();
         try (var stream = new PrintStream(output)) {
