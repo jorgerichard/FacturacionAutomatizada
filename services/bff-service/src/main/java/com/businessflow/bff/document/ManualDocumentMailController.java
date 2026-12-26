@@ -96,9 +96,20 @@ public class ManualDocumentMailController {
         if (!smtp.allowsRecipient(data.recipient())) {
             throw failure(HttpStatus.FORBIDDEN, "El destinatario no está autorizado para esta prueba");
         }
+        final DocumentMailHistory.Snapshot mailHistory;
+        try {
+            mailHistory = history.snapshot(ref.resource(), ref.id());
+        } catch (SQLException ex) {
+            log.warn("No se pudo validar el historial antes de preparar el correo");
+            throw failure(HttpStatus.SERVICE_UNAVAILABLE, "El historial de correo no está disponible");
+        }
+        if (mailHistory.pending()) {
+            throw failure(HttpStatus.CONFLICT,
+                    "Existe un envío pendiente de verificación. Consulta el historial y el servidor de correo antes de reenviar");
+        }
         UUID key = UUID.randomUUID();
         Instant expires = Instant.now().plus(CONFIRMATION_TTL);
-        store(key, new Draft(session, ref, data, expires));
+        store(key, new Draft(session, ref, data, expires, mailHistory.revision()));
 
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new Preview(key, data.recipient(), data.filename(), expires));
@@ -130,7 +141,9 @@ public class ManualDocumentMailController {
             throw failure(HttpStatus.INTERNAL_SERVER_ERROR, "No se pudo generar el PDF");
         }
         try {
-            history.start(key, draft.ref().resource(), draft.ref().id());
+            history.start(key, draft.ref().resource(), draft.ref().id(), draft.historyRevision());
+        } catch (DocumentMailHistory.HistoryConflict ex) {
+            throw failure(HttpStatus.CONFLICT, ex.getMessage());
         } catch (SQLException ex) {
             log.warn("No se inició el registro de correo {}", key);
             throw failure(HttpStatus.SERVICE_UNAVAILABLE, "Correo no enviado: no se pudo iniciar el registro");
@@ -321,7 +334,7 @@ public class ManualDocumentMailController {
 
     private record DocumentRef(String resource, String id, boolean invoice) {}
     private record Snapshot(String recipient, String filename, JsonNode document) {}
-    private record Draft(String session, DocumentRef ref, Snapshot snapshot, Instant expiresAt) {}
+    private record Draft(String session, DocumentRef ref, Snapshot snapshot, Instant expiresAt, long historyRevision) {}
     public record Preview(UUID previewId, String recipient, String filename, Instant expiresAt) {}
     public record Confirmation(UUID previewId) {}
 }

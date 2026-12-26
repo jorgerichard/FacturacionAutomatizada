@@ -74,6 +74,7 @@ export default function DocumentMailButton({ fetchWithAuth, kind, id, canSend })
       {historyError && <p role="alert">{historyError}</p>}
       {history && <section aria-label="Historial de correo">
         <p>La aceptación del servidor no confirma la entrega al destinatario.</p>
+        {history.some((entry) => entry.state === 'STARTED') && <p role="alert">Hay un intento sin resultado registrado. No se permite reenviar este documento hasta verificar el estado del correo.</p>}
         {history.length === 0 ? <p>No hay intentos registrados.</p> :
           <ul>{history.map((entry, index) => (
             <li key={`${entry.startedAt}-${index}`}>

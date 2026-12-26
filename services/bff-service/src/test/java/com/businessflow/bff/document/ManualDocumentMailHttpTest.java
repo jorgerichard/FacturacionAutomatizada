@@ -26,6 +26,10 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,6 +51,9 @@ class ManualDocumentMailHttpTest {
 
     @Autowired
     TestRestTemplate http;
+
+    @Autowired
+    DocumentMailHistory history;
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry props) {
@@ -99,6 +106,58 @@ class ManualDocumentMailHttpTest {
                 assertThat(new PDFTextStripper().getText(doc)).contains(title, "No válido como DTE del SII");
             }
         }
+    }
+
+    @Test
+    void concurrentConfirmationsFromDifferentAdminsSendExactlyOneEmail() throws Exception {
+        smtp.purgeEmailFromAllMailboxes();
+        var first = post("/factura/47/preview", null, "admin");
+        var second = post("/factura/47/preview", null, "second-admin-token");
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var go = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var a = executor.submit(() -> {
+                go.await(5, TimeUnit.SECONDS);
+                return post("/send", Map.of("previewId", first.getBody().get("previewId")), "admin").getStatusCode();
+            });
+            var b = executor.submit(() -> {
+                go.await(5, TimeUnit.SECONDS);
+                return post("/send", Map.of("previewId", second.getBody().get("previewId")), "second-admin-token").getStatusCode();
+            });
+            go.countDown();
+            assertThat(java.util.List.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(HttpStatus.ACCEPTED, HttpStatus.CONFLICT);
+            assertThat(smtp.waitForIncomingEmail(4000, 1)).isTrue();
+            assertThat(smtp.getReceivedMessages()).hasSize(1);
+            assertThat(history.recent("invoices", "47")).extracting(DocumentMailHistory.Entry::state)
+                    .containsExactly(DocumentMailHistory.State.SMTP_ACCEPTED);
+            // A new, explicit preview after completion permits an intentional resend.
+            var fresh = post("/factura/47/preview", null, "admin");
+            assertThat(fresh.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(post("/send", Map.of("previewId", fresh.getBody().get("previewId")), "admin").getStatusCode())
+                    .isEqualTo(HttpStatus.ACCEPTED);
+            assertThat(smtp.waitForIncomingEmail(4000, 2)).isTrue();
+            assertThat(smtp.getReceivedMessages()).hasSize(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void blocksNewPreviewAndOldConfirmationIfSmtpAttemptWasInterrupted() throws Exception {
+        smtp.purgeEmailFromAllMailboxes();
+        var preview = post("/factura/48/preview", null, "admin");
+        assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        history.start(UUID.randomUUID(), "invoices", "48", history.snapshot("invoices", "48").revision());
+        assertThat(post("/factura/48/preview", null, "second-admin-token").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(post("/send", Map.of("previewId", preview.getBody().get("previewId")), "admin").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(smtp.getReceivedMessages()).isEmpty();
+        assertThat(history.recent("invoices", "48")).extracting(DocumentMailHistory.Entry::state)
+                .containsExactly(DocumentMailHistory.State.STARTED);
     }
 
     @Test
@@ -205,6 +264,12 @@ class ManualDocumentMailHttpTest {
                 case "/api/invoices/42" -> """
                         {"id":42,"number":"FAC-00042","customerId":7,"customerName":"Cliente ficticio",
                          "total":24000,"paymentStatus":"Pagada"}
+                        """;
+                case "/api/invoices/47" -> """
+                        {"id":47,"number":"FAC-00047","customerId":7,"total":24000,"paymentStatus":"Pagada"}
+                        """;
+                case "/api/invoices/48" -> """
+                        {"id":48,"number":"FAC-00048","customerId":7,"total":24000,"paymentStatus":"Pagada"}
                         """;
                 case "/api/invoices/44" -> """
                         {"id":44,"number":"FAC-00044","customerId":7,"total":24000,"paymentStatus":"Pendiente"}
