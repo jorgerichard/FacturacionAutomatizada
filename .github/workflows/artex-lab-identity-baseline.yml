@@ -1,0 +1,61 @@
+name: BusinessFlow lab - defensive identity baseline
+# Run existing synthetic QA checks, not an ARTEX task or external pentest.
+on:
+  push:
+    branches: [lab/artex-businessflow]
+    paths: ['.github/workflows/artex-lab-identity-baseline.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: artex-lab-identity-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  identity:
+    if: github.ref == 'refs/heads/lab/artex-businessflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: backend
+            suite: JwtAuthenticationIntegrationTest
+          - module: services/auth-service
+            suite: JwtServiceTest
+          - module: services/gateway-service
+            suite: JwtAuthenticationFilterTest
+    steps:
+      - name: Run existing Java 17 synthetic identity tests
+        shell: bash
+        env:
+          MODULE: ${{ matrix.module }}
+          SUITE: ${{ matrix.suite }}
+          TARGET_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          git init -q "$RUNNER_TEMP/businessflow"
+          cd "$RUNNER_TEMP/businessflow"
+          git remote add origin https://github.com/jorgerichard/FacturacionAutomatizada.git
+          git fetch -q --depth 1 origin "$TARGET_COMMIT"
+          git checkout -q --detach FETCH_HEAD
+          # Only existing lab tests; do not start production services.
+          set +e
+          mvn -B -q -f "$MODULE/pom.xml" -Dtest="$SUITE" test > "$RUNNER_TEMP/maven-lab.log" 2>&1
+          result=$?
+          set -e
+          # Public CI emits counts only, not test traffic, credentials or findings.
+          python - "$MODULE" "$result" <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          module, status = sys.argv[1], int(sys.argv[2])
+          reports = glob.glob(module + '/target/surefire-reports/TEST-*.xml')
+          totals = {x: 0 for x in ('tests', 'failures', 'errors', 'skipped')}
+          for p in reports:
+              root = ET.parse(p).getroot()
+              for k in totals: totals[k] += int(root.attrib.get(k, 0))
+          print(module, 'synthetic identity baseline:', totals)
+          if status or not totals['tests'] or totals['failures'] or totals['errors']:
+              print('Baseline did not pass. Review privately before proceeding.')
+              sys.exit(1)
+          PY
