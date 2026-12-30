@@ -1,0 +1,64 @@
+name: ARTEX lab - isolated preflight
+# Lab only. Does not launch agent tasks, scan any target, or access production data.
+on:
+  push:
+    branches: [lab/artex-businessflow]
+    paths: ['.github/workflows/artex-lab-preflight.yml']
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: artex-lab-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  businessflow-config:
+    if: github.ref == 'refs/heads/lab/artex-businessflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate BusinessFlow lab configuration without starting services
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch lab/artex-businessflow --single-branch https://github.com/jorgerichard/FacturacionAutomatizada.git "$RUNNER_TEMP/businessflow-lab"
+          cd "$RUNNER_TEMP/businessflow-lab"
+          git rev-parse --short HEAD
+          docker compose -f docker-compose.yml config --no-interpolate --quiet
+          echo "BusinessFlow Compose parse: PASS (no containers or credentials used)" >> "$GITHUB_STEP_SUMMARY"
+
+  artex-compatibility:
+    if: github.ref == 'refs/heads/lab/artex-businessflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ARTEX_TAG: '0.7.2'
+      ARTEX_REVISION: '1418228fc374b9df6bcb2fa1dded695571bf7ceb'
+    steps:
+      - name: Check published image manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for component in artex artex-runner artex-worker artex-egress-proxy; do
+            docker manifest inspect "ghcr.io/baarai/${component}:${ARTEX_TAG}" > /dev/null
+            echo "Manifest available: ${component}:${ARTEX_TAG}"
+          done
+          echo "ARTEX release manifests: PASS (4 images)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify release revision and executable in a networkless container
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/baarai/artex:${ARTEX_TAG}"
+          docker pull "$image"
+          revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")"
+          test "$revision" = "$ARTEX_REVISION"
+          id="$(docker image inspect --format '{{.Id}}' "$image")"
+          # No checkout, no host mounts, Docker socket, privileged mode or network.
+          # Only the executable help path runs; no server or agent is started.
+          timeout 30s docker run --rm --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --user 10001:10001 --memory 512m --cpus 1 --pids-limit 32 \
+            --entrypoint /app/artex "$id" -h > "$RUNNER_TEMP/artex-help.txt" 2>&1
+          grep -q 'Usage of' "$RUNNER_TEMP/artex-help.txt"
+          echo "Release revision verified and offline binary help: PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "No AI model, target, secrets, scans or agent tasks were configured." >> "$GITHUB_STEP_SUMMARY"
